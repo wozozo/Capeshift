@@ -1185,6 +1185,93 @@ final class CapeshiftTests: XCTestCase {
         }
         XCTAssertNil(retentionNote(nil))
 
+        var fix = AICommand(
+            name: "Fix", prompt: "Fix the grammar.", model: ModelChoice(id: "a", name: "A", effort: "high"), output: .replace)
+        let fixed = try await assistant.run(fix, on: " secret\n")
+        XCTAssertEqual(fixed, " こんにちは\n")  // 置き換えるときは前後の空白を保つ
+        XCTAssertEqual(try lastBody()["model"] as? String, "a")
+        XCTAssertEqual(try lastBody()["reasoning_effort"] as? String, "high")
+        let asked = try XCTUnwrap(lastBody()["messages"] as? [[String: String]]).compactMap { $0["content"] }
+        XCTAssertTrue(asked[0].hasPrefix("Fix the grammar."))
+        XCTAssertFalse(asked[0].contains("secret"))
+        XCTAssertEqual(asked[1], " secret\n")
+        fix.model = nil
+        fix.output = .show
+        let shown = try await assistant.run(fix, on: " secret\n")
+        XCTAssertEqual(shown, "こんにちは")
+        XCTAssertEqual(try lastBody()["model"] as? String, "b")
+        do {
+            _ = try await assistant.run(fix, on: article + "あ")
+            XCTFail("Expected an error")
+        } catch { XCTAssertEqual(error as? Failure, .message("Select up to 50,000 characters.")) }
+        fix.output = .replace
+        fix.input = .page
+        XCTAssertEqual(fix.output, .show)  // ページには置き換える選択部分がない
+        let longPage = try await assistant.run(fix, on: String(repeating: "あ", count: 100_001))
+        XCTAssertEqual(longPage, "こんにちは\n\n(First 100,000 characters only)")
+        XCTAssertEqual(try XCTUnwrap(lastBody()["messages"] as? [[String: String]]).last?["content"]?.count, 100_000)
+
+        var events = [String]()
+        var refusal: String?
+        func record(_ event: String) throws {
+            if refusal == event { throw Failure.invalid }
+            events.append(event)
+        }
+        let library = AICommandLibrary(
+            AICommandPreferences(), release: { try record("release " + $0) }, save: { _ in try record("save") })
+        library.changed = { events.append("changed") }
+        for (name, prompt, message) in [
+            (" ", "x", "Enter a name."), ("x", " \n", "Enter a prompt."),
+            ("x", String(repeating: "a", count: 10_001), "Use up to 10,000 characters in the prompt."),
+        ] {
+            XCTAssertThrowsError(try library.put(AICommand(name: name, prompt: prompt))) {
+                XCTAssertEqual($0 as? Failure, .message(message))
+            }
+        }
+        var tidy = AICommand(name: " Tidy ", prompt: " Tidy up.\n")
+        try library.put(tidy)
+        XCTAssertEqual(library.preferences.commands.map(\.name), ["Tidy"])
+        XCTAssertEqual(library.preferences.commands.map(\.prompt), ["Tidy up."])
+        tidy.name = "Clean"
+        try library.put(tidy)
+        XCTAssertEqual(library.candidates.map(\.id), ["ai:\(tidy.id)"])
+        XCTAssertEqual(library.candidates.map(\.info.title), ["Clean"])
+        XCTAssertTrue(library.candidates.allSatisfy(\.allowsShortcut))
+        XCTAssertEqual(events, ["save", "changed", "save", "changed"])
+        XCTAssertEqual(try library.command(tidy.id.uuidString).name, "Clean")
+        // 保存やキーの解放に失敗したら、何も変えない
+        events = []
+        refusal = "save"
+        XCTAssertThrowsError(try library.put(AICommand(name: "New", prompt: "x")))
+        refusal = "release ai:\(tidy.id)"
+        XCTAssertThrowsError(try library.remove(tidy.id))
+        XCTAssertEqual(library.preferences.commands.map(\.name), ["Clean"])
+        XCTAssertEqual(events, [])
+        refusal = nil
+        try library.remove(tidy.id)
+        XCTAssertEqual(events, ["release ai:\(tidy.id)", "save", "changed"])
+        XCTAssertThrowsError(try library.command(tidy.id.uuidString)) {
+            XCTAssertEqual($0 as? Failure, .message("This AI command no longer exists."))
+        }
+        events = []
+        let closed = AICommandLibrary(
+            nil, issue: "Unreadable", release: { try record("release " + $0) }, save: { _ in try record("save") })
+        XCTAssertThrowsError(try closed.put(tidy)) { XCTAssertEqual($0 as? Failure, .message("Unreadable")) }
+        XCTAssertThrowsError(try closed.remove(tidy.id))
+        XCTAssertEqual(events, [])
+        // 使えない内容のファイルは読めないものとして扱い、上書きしない
+        let id = UUID()
+        func file(_ outputs: [String]) -> Data {
+            let items = outputs.map { #"{"id":"\#(id)","name":"a","prompt":"b","input":"page","output":"\#($0)"}"# }
+            return Data(#"{"commands":[\#(items.joined(separator: ","))]}"#.utf8)
+        }
+        XCTAssertNoThrow(try JSONDecoder().decode(AICommandPreferences.self, from: file(["show"])))
+        for outputs in [["replace"], ["show", "show"]] {
+            XCTAssertThrowsError(try JSONDecoder().decode(AICommandPreferences.self, from: file(outputs))) {
+                XCTAssertTrue($0 is DecodingError)
+            }
+        }
+
         var on = AssistantPreferences()
         on.enabled = true
         let failing = makeAssistant(save: { _ in throw Failure.invalid }, send: { _ in throw Failure.invalid })

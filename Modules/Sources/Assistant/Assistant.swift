@@ -20,7 +20,7 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     func model(for command: AssistantCommand) -> ModelChoice { models[command.rawValue] ?? defaultModel }
 }
 
-/// Translates and summarizes text with models of OpenCode Go.
+/// Translates and summarizes text, or runs the user’s own prompts on it, with models of OpenCode Go.
 @MainActor public final class Assistant: ObservableObject {
     /// Called with all the text so far, each time more of it arrives.
     public typealias Partial = @MainActor (String) -> Void
@@ -137,7 +137,7 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
         let reply = try await answer(
             text, limit: 10_000, prompt: translationPrompt(languages: Locale.preferredLanguages),
             model: preferences.model(for: .translate), partial: partial)
-        return text.prefix(while: \.isWhitespace) + reply + String(text.reversed().prefix(while: \.isWhitespace).reversed())
+        return keepingWhitespace(of: text, around: reply)
     }
 
     public func summarize(_ text: String, partial: Partial = { _ in }) async throws -> String {
@@ -146,14 +146,31 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
             model: preferences.model(for: .summarize), partial: partial)
     }
 
-    /// Summarizes the start of a page that is too long, and says so.
     public func summarizePage(_ page: String, partial: Partial = { _ in }) async throws -> String {
+        try await answerPage(
+            page, prompt: pagePrompt(languages: Locale.preferredLanguages),
+            model: preferences.model(for: .summarizePage), partial: partial)
+    }
+
+    /// `text` is the selected text or the text of the page, as the command asks for.
+    public func run(_ command: AICommand, on text: String, partial: Partial = { _ in }) async throws -> String {
+        let prompt = commandPrompt(command.prompt)
+        let model = command.model ?? preferences.defaultModel
+        guard command.input == .selection else {
+            return try await answerPage(text, prompt: prompt, model: model, partial: partial)
+        }
+        let reply = try await answer(text, limit: 50_000, prompt: prompt, model: model, partial: partial)
+        return command.output == .replace ? keepingWhitespace(of: text, around: reply) : reply
+    }
+
+    /// Uses only the start of a page that is too long, and says so.
+    private func answerPage(
+        _ page: String, prompt: String, model: ModelChoice, partial: Partial
+    ) async throws -> String {
         let limit = 100_000
         let start = String(page.prefix(limit))
-        let summary = try await answer(
-            start, limit: limit, prompt: pagePrompt(languages: Locale.preferredLanguages),
-            model: preferences.model(for: .summarizePage), partial: partial)
-        return start.count < page.count ? summary + "\n\n(First 100,000 characters only)" : summary
+        let reply = try await answer(start, limit: limit, prompt: prompt, model: model, partial: partial)
+        return start.count < page.count ? reply + "\n\n(First 100,000 characters only)" : reply
     }
 
     private func answer(
@@ -185,4 +202,8 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
             }
         }
     }
+}
+
+private func keepingWhitespace(of text: String, around reply: String) -> String {
+    text.prefix(while: \.isWhitespace) + reply + String(text.reversed().prefix(while: \.isWhitespace).reversed())
 }
