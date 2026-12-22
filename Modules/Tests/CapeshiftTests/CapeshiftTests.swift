@@ -1179,6 +1179,8 @@ final class CapeshiftTests: XCTestCase {
 
         XCTAssertEqual(
             [nil, "none", "minimal", "xhigh", "new"].map(effortName), ["Auto", "None", "Minimal", "Extra High", "New"])
+        XCTAssertEqual(ModelChoice.standard.summary, "Muse Ember 1.1, Minimal")
+        XCTAssertEqual(ModelChoice(id: "a", name: "A", effort: nil).summary, "A, Auto")
         for (trains, zdr, note) in [
             (true, false, "The provider may keep your text and use it for training."),
             (false, true, "The provider doesn’t keep your text."),

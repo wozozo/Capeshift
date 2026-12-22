@@ -21,7 +21,7 @@ struct ModelPicker: View {
             HStack {
                 Picker("Model", selection: model) {
                     if let standard {
-                        Text("Default (\(standard.name))").tag(String?.none)
+                        Text("Default (\(standard.summary))").tag(String?.none)
                         Divider()
                     }
                     // A saved model stays selected, even if it is gone or the list can’t be read.
@@ -68,6 +68,11 @@ struct ModelPicker: View {
     private var effort: Binding<String?> {
         Binding(get: { choice?.effort }, set: { choice?.effort = $0 })
     }
+}
+
+extension ModelChoice {
+    /// The model with its reasoning, for places that don’t show the reasoning on its own.
+    var summary: String { "\(name), \(effortName(effort))" }
 }
 
 func effortName(_ effort: String?) -> String {

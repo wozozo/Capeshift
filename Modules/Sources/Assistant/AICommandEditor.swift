@@ -15,7 +15,7 @@ struct AICommandRows: View {
             HStack(spacing: 12) {
                 Text(command.name).lineLimit(1)
                 Spacer()
-                Text((command.model ?? standard).name).lineLimit(1).foregroundStyle(.secondary)
+                Text((command.model ?? standard).summary).lineLimit(1).foregroundStyle(.secondary)
                 Group {
                     Button { library.draft = command } label: { Image(systemName: "pencil") }
                         .accessibilityLabel("Edit \(command.name)")
