@@ -1,7 +1,7 @@
 import CommandAPI
 import Foundation
 
-/// One question to the model that OpenCode Go serves.
+/// One question to a model that OpenCode Go serves.
 enum ModelRequest {
     private struct Body: Encodable {
         struct Message: Encodable {
@@ -9,13 +9,14 @@ enum ModelRequest {
             let content: String
         }
 
-        let model = "muse-ember-1.1"
-        let reasoningEffort = "minimal"
+        let model: String
+        /// Left out if nil.
+        let reasoningEffort: String?
         let stream = true
         let messages: [Message]
     }
 
-    static func make(_ text: String, prompt: String, key: String) throws -> URLRequest {
+    static func make(_ text: String, prompt: String, key: String, model: ModelChoice) throws -> URLRequest {
         guard let url = URL(string: "https://opencode.ai/inference/go/openai/v1/chat/completions") else {
             throw Failure.invalid
         }
@@ -30,7 +31,9 @@ enum ModelRequest {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         request.httpBody = try encoder.encode(
-            Body(messages: [.init(role: "system", content: prompt), .init(role: "user", content: text)]))
+            Body(
+                model: model.id, reasoningEffort: model.effort,
+                messages: [.init(role: "system", content: prompt), .init(role: "user", content: text)]))
         return request
     }
 

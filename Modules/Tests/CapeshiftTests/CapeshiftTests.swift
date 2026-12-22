@@ -1105,6 +1105,47 @@ final class CapeshiftTests: XCTestCase {
             }
         }
 
+        // 古い設定には enabled しかない
+        let old = try JSONDecoder().decode(AssistantPreferences.self, from: Data(#"{"enabled":true}"#.utf8))
+        XCTAssertTrue(old.enabled)
+        XCTAssertEqual(AssistantCommand.allCases.map(old.model), Array(repeating: .standard, count: 3))
+
+        let catalogBody = #"""
+            {"data":[
+             {"id":"a","name":"A","type":"chat","capabilities":{"reasoning":{"effort":["low","high"]}},"go":{"training":false,"zdr":true}},
+             {"id":"b","name":"B","type":"chat","capabilities":{"reasoning":{"supported":true}}},
+             {"id":"broken"},
+             {"id":"e","name":"E","type":"embedding"}]}
+            """#
+        let catalog = try ModelInfo.parse(Data(catalogBody.utf8))
+        XCTAssertEqual(catalog, [
+            ModelInfo(id: "a", name: "A", efforts: ["low", "high"], trains: false, zdr: true),
+            ModelInfo(id: "b", name: "B", efforts: [], trains: nil, zdr: nil),
+        ])
+        XCTAssertThrowsError(try ModelInfo.parse(Data("<html>".utf8)))
+        // 新しいモデルが対応しない段階は送らない
+        XCTAssertEqual(catalog[0].choice(keeping: "high").effort, "high")
+        XCTAssertNil(catalog[0].choice(keeping: "minimal").effort)
+        XCTAssertNil(catalog[1].choice(keeping: "high").effort)
+
+        /// The JSON of the last request.
+        func lastBody() throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(sent.last?.httpBody)) as? [String: Any])
+        }
+        var chosen = AssistantPreferences()
+        chosen.defaultModel = ModelChoice(id: "b", name: "B", effort: "low")
+        chosen.models["text.summarize"] = ModelChoice(id: "a", name: "A", effort: nil)
+        XCTAssertEqual(try JSONDecoder().decode(AssistantPreferences.self, from: JSONEncoder().encode(chosen)), chosen)
+        try assistant.update(chosen)
+        _ = try await assistant.translate("x")
+        XCTAssertEqual(try lastBody()["model"] as? String, "b")
+        XCTAssertEqual(try lastBody()["reasoning_effort"] as? String, "low")
+        _ = try await assistant.summarize("x")
+        XCTAssertEqual(try lastBody()["model"] as? String, "a")
+        XCTAssertNil(try lastBody()["reasoning_effort"])
+        _ = try await assistant.summarizePage("x")
+        XCTAssertEqual(try lastBody()["model"] as? String, "b")
+
         var on = AssistantPreferences()
         on.enabled = true
         let failing = makeAssistant(save: { _ in throw Failure.invalid }, send: { _ in throw Failure.invalid })

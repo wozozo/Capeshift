@@ -3,10 +3,24 @@ import Foundation
 
 public struct AssistantPreferences: Codable, Equatable, Sendable {
     public var enabled = false
+    var defaultModel = ModelChoice.standard
+    /// The models of the built-in commands that don’t follow the default, by command ID.
+    var models = [String: ModelChoice]()
+
     public init() {}
+
+    // Files from before models could be chosen have only `enabled`.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        defaultModel = try values.decodeIfPresent(ModelChoice.self, forKey: .defaultModel) ?? defaultModel
+        models = try values.decodeIfPresent([String: ModelChoice].self, forKey: .models) ?? models
+    }
+
+    func model(for command: AssistantCommand) -> ModelChoice { models[command.rawValue] ?? defaultModel }
 }
 
-/// Translates and summarizes text with a model of OpenCode Go.
+/// Translates and summarizes text with models of OpenCode Go.
 @MainActor public final class Assistant: ObservableObject {
     /// Called with all the text so far, each time more of it arrives.
     public typealias Partial = @MainActor (String) -> Void
@@ -26,8 +40,9 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     ) {
         // Keeps neither a cache nor cookies.
         let configuration = URLSessionConfiguration.ephemeral
+        // Without any data for a minute. A model that thinks for long still sends data meanwhile.
         configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 60
+        configuration.timeoutIntervalForResource = 300
         let session = URLSession(configuration: configuration)
         self.init(
             preferences, issue: issue, key: .keychain,
@@ -96,13 +111,15 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     /// Keeps the whitespace around the text, so that the translation can take its place.
     public func translate(_ text: String, partial: Partial = { _ in }) async throws -> String {
         let reply = try await answer(
-            text, limit: 10_000, prompt: translationPrompt(languages: Locale.preferredLanguages), partial: partial)
+            text, limit: 10_000, prompt: translationPrompt(languages: Locale.preferredLanguages),
+            model: preferences.model(for: .translate), partial: partial)
         return text.prefix(while: \.isWhitespace) + reply + String(text.reversed().prefix(while: \.isWhitespace).reversed())
     }
 
     public func summarize(_ text: String, partial: Partial = { _ in }) async throws -> String {
         try await answer(
-            text, limit: 50_000, prompt: summaryPrompt(languages: Locale.preferredLanguages), partial: partial)
+            text, limit: 50_000, prompt: summaryPrompt(languages: Locale.preferredLanguages),
+            model: preferences.model(for: .summarize), partial: partial)
     }
 
     /// Summarizes the start of a page that is too long, and says so.
@@ -110,11 +127,14 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
         let limit = 100_000
         let start = String(page.prefix(limit))
         let summary = try await answer(
-            start, limit: limit, prompt: pagePrompt(languages: Locale.preferredLanguages), partial: partial)
+            start, limit: limit, prompt: pagePrompt(languages: Locale.preferredLanguages),
+            model: preferences.model(for: .summarizePage), partial: partial)
         return start.count < page.count ? summary + "\n\n(First 100,000 characters only)" : summary
     }
 
-    private func answer(_ text: String, limit: Int, prompt: String, partial: Partial) async throws -> String {
+    private func answer(
+        _ text: String, limit: Int, prompt: String, model: ModelChoice, partial: Partial
+    ) async throws -> String {
         guard !text.allSatisfy(\.isWhitespace) else { throw Failure.message("Select some text first.") }
         guard text.count <= limit else {
             let limit = limit.formatted(.number.locale(Locale(identifier: "en_US")))
@@ -122,7 +142,7 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
         }
         guard let key = try key.read() else { throw Failure.message("Enter your OpenCode Go API key in Settings.") }
         do {
-            let (lines, status) = try await send(ModelRequest.make(text, prompt: prompt, key: key))
+            let (lines, status) = try await send(ModelRequest.make(text, prompt: prompt, key: key, model: model))
             guard status == 200 else {
                 var body = ""
                 for try await line in lines { body += line + "\n" }

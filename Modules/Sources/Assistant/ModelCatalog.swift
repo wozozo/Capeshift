@@ -1,0 +1,58 @@
+import CommandAPI
+import Foundation
+
+/// A model that OpenCode Go offers for text.
+struct ModelInfo: Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    /// The levels of reasoning it accepts, from low to high.
+    let efforts: [String]
+    /// Whether the provider may train on the text. Nil if unknown.
+    let trains: Bool?
+    /// Whether the provider keeps nothing. Nil if unknown.
+    let zdr: Bool?
+
+    /// Reads the list, without the models that aren’t for text and those that can’t be read.
+    static func parse(_ data: Data) throws -> [ModelInfo] {
+        guard let list = try? JSONDecoder().decode(ModelList.self, from: data) else {
+            throw Failure.message("Couldn’t read the list of models.")
+        }
+        return list.data.compactMap(\.model).filter { $0.type == "chat" }.map {
+            ModelInfo(
+                id: $0.id, name: $0.name, efforts: $0.capabilities?.reasoning?.effort ?? [], trains: $0.go?.training,
+                zdr: $0.go?.zdr)
+        }
+    }
+
+    /// Chooses this model. An effort it doesn’t accept is dropped.
+    func choice(keeping effort: String?) -> ModelChoice {
+        ModelChoice(id: id, name: name, effort: effort.flatMap { efforts.contains($0) ? $0 : nil })
+    }
+}
+
+private struct ModelList: Decodable {
+    struct Entry: Decodable {
+        let model: Model?
+        init(from decoder: Decoder) throws { model = try? Model(from: decoder) }
+    }
+
+    struct Model: Decodable {
+        struct Capabilities: Decodable {
+            struct Reasoning: Decodable { let effort: [String]? }
+            let reasoning: Reasoning?
+        }
+
+        struct Terms: Decodable {
+            let training: Bool?
+            let zdr: Bool?
+        }
+
+        let id: String
+        let name: String
+        let type: String
+        let capabilities: Capabilities?
+        let go: Terms?
+    }
+
+    let data: [Entry]
+}
