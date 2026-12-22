@@ -1,0 +1,2671 @@
+import AppKit
+import Carbon
+import CommandAPI
+import CommandRuntime
+import CryptoKit
+import SwiftUI
+import ImageAccess
+import Network
+@testable import Preferences
+import XCTest
+
+@testable import Annotation
+@testable import AppShell
+@testable import AppleShortcuts
+@testable import Assistant
+@testable import BrowserPages
+@testable import Browsers
+@testable import Calculator
+@testable import Capture
+@testable import Clipboard
+@testable import History
+@testable import Input
+@testable import Launcher
+@testable import Meetings
+@testable import Quicklinks
+@testable import RaycastImport
+@testable import Snippets
+@testable import SystemCommands
+@testable import WindowLayout
+
+final class CapeshiftTests: XCTestCase {
+    private let context = Invocation(display: 1, frontPID: nil)
+
+    func testRankingAndScaledSelection() {
+        XCTAssertGreaterThan(match("ss", "ss"), match("ss", "ssh"))
+        XCTAssertGreaterThan(match("ss", "ssh"), match("ss", "screenshot"))
+        XCTAssertEqual(match("xyz", "screenshot"), 0)
+        let rect = CGRect(x: 7.5, y: 13, width: 150, height: 90)
+        XCTAssertEqual(
+            pixelRect(rect, size: CGSize(width: 800, height: 600), width: 1600, height: 1200),
+            CGRect(x: 15, y: 26, width: 300, height: 180))
+    }
+
+    func testWindowPlacement() {
+        let wide = CGRect(x: -1000, y: -20, width: 1000, height: 600)
+        XCTAssertEqual(Placement.left.frame(in: wide), CGRect(x: -1000, y: -20, width: 500, height: 600))
+        XCTAssertEqual(Placement.bottomRight.frame(in: wide), CGRect(x: -500, y: 280, width: 500, height: 300))
+        XCTAssertEqual(Placement.maximize.frame(in: wide), wide)
+        XCTAssertNil(Placement.center.frame(in: wide))
+        // 端数があっても隣どうしに隙間や重なりを作らない
+        let thirds = [Placement.firstThird, .centerThird, .lastThird].compactMap { $0.frame(in: wide) }
+        XCTAssertEqual(thirds.map(\.minX), [-1000, -667, -333])
+        XCTAssertEqual(thirds.map(\.maxX), [-667, -333, 0])
+        XCTAssertEqual(Placement.lastTwoThirds.frame(in: wide)?.minX, -667)
+        let tall = CGRect(x: 0, y: 0, width: 600, height: 900)
+        XCTAssertEqual(Placement.firstThird.frame(in: tall), CGRect(x: 0, y: 0, width: 600, height: 300))
+        XCTAssertEqual(Placement.lastTwoThirds.frame(in: tall), CGRect(x: 0, y: 300, width: 600, height: 600))
+
+        XCTAssertEqual(centered(CGSize(width: 200, height: 100), in: tall), CGRect(x: 200, y: 400, width: 200, height: 100))
+        let half = CGRect(x: 300, y: 0, width: 300, height: 900)
+        XCTAssertEqual(fitted(CGSize(width: 400, height: 900), at: half, in: tall).origin, CGPoint(x: 200, y: 0))
+        XCTAssertEqual(fitted(CGSize(width: 290, height: 890), at: half, in: tall).origin, CGPoint(x: 300, y: 0))
+        XCTAssertEqual(fitted(CGSize(width: 700, height: 1000), at: half, in: tall).origin, .zero)
+        XCTAssertEqual(transferred(CGRect(x: -500, y: -20, width: 500, height: 300), from: wide, to: tall),
+                       CGRect(x: 300, y: 0, width: 300, height: 450))
+
+        let screens = [tall, wide]
+        XCTAssertEqual(displayIndex(of: CGRect(x: -300, y: 0, width: 400, height: 100), in: screens), 1)
+        XCTAssertEqual(displayIndex(of: CGRect(x: -3000, y: 0, width: 10, height: 10), in: screens), 1)
+        XCTAssertNil(displayIndex(of: tall, in: []))
+        XCTAssertEqual(neighbor(of: 0, in: screens, offset: 1), 1)
+        XCTAssertEqual(neighbor(of: 0, in: screens, offset: -1), 1)
+        XCTAssertNil(neighbor(of: 0, in: [tall], offset: 1))
+
+        var history = RestoreHistory<Int>()
+        let start = CGRect(x: 10, y: 10, width: 100, height: 100)
+        history.record(1, from: start, to: half)
+        history.record(1, from: half, to: tall)
+        XCTAssertEqual(history.original(1), start)
+        let moved = tall.offsetBy(dx: 50, dy: 0)
+        history.record(1, from: moved, to: half)
+        XCTAssertEqual(history.original(1), moved)
+        history.forget(1)
+        XCTAssertNil(history.original(1))
+    }
+
+    @MainActor func testWebSearch() throws {
+        let launcher = Launcher()
+        let commands = [Descriptor("local", "Capture Area", "viewfinder")]
+        func search(_ term: String) -> [Candidate] {
+            launcher.search(term, commands: commands, value: .none)
+        }
+        XCTAssertEqual(search("  ").map(\.id), ["local"])
+        XCTAssertEqual(search("capture").map(\.id), ["local", "web.google"])
+        launcher.disabled = ["local"]
+        XCTAssertTrue(search("").isEmpty)
+        XCTAssertEqual(search("capture").map(\.id), ["web.google"])
+        launcher.disabled = []
+        let chrome = Descriptor("chrome", "Google Chrome", "app")
+        XCTAssertEqual(launcher.search("google chrome", commands: [chrome], value: .none).map(\.id),
+                       ["chrome", "web.google"])
+        let snap = Descriptor("window.left", "Left Half", "rectangle.lefthalf.filled", group: "Window")
+        XCTAssertTrue(launcher.search(" ", commands: [snap], value: .none).isEmpty)
+        XCTAssertEqual(launcher.search("left", commands: [snap], value: .none).first?.id, "window.left")
+        let letters = Descriptor("letters", "Letters", "app")
+        XCTAssertEqual(launcher.search("le", commands: [snap, letters], value: .none).first?.id, "letters")
+        XCTAssertEqual(launcher.search("left half", commands: [letters, snap], value: .none).first?.id, "window.left")
+        XCTAssertEqual(search("g capture").map(\.id), ["web.google"])
+        XCTAssertEqual(search("ddg test").first?.id, "web.duckduckgo")
+        launcher.preferences.engine = .duckduckgo
+        launcher.preferences.mode = .fallback
+        XCTAssertEqual(search("capture").map(\.id), ["local"])
+        XCTAssertEqual(search("weather").first?.id, "web.duckduckgo")
+        launcher.preferences.mode = .keyword
+        launcher.preferences.keywords["Google"] = "gg"
+        XCTAssertTrue(search("g weather").isEmpty)
+        XCTAssertEqual(search("gg weather").first?.id, "web.google")
+        let open = Descriptor("quicklink.open", "Git", "link", input: .text, visible: false)
+        let link = Candidate(open, value: .text("https://a.example"), id: "link")
+        launcher.preferences = SearchPreferences()
+        XCTAssertTrue(launcher.search("", commands: [], value: .none, links: [link]).isEmpty)
+        XCTAssertEqual(launcher.search("git", commands: [], value: .none, links: [link]).map(\.id), ["link", "web.google"])
+        // A keyword replaces the default Web search. A name doesn't.
+        XCTAssertEqual(launcher.search("gh foo", commands: [], value: .none, keyword: link).map(\.id), ["link"])
+        XCTAssertEqual(
+            launcher.search("git foo", commands: [], value: .none, named: [link]).map(\.id), ["link", "web.google"])
+        XCTAssertEqual(launcher.search("g foo", commands: [], value: .none, keyword: link).map(\.id), ["web.google"])
+        launcher.preferences.mode = .fallback
+        XCTAssertEqual(
+            launcher.search("git foo", commands: [], value: .none, named: [link]).map(\.id), ["link", "web.google"])
+        XCTAssertEqual(
+            launcher.search("google maps foo", commands: [], value: .none, named: [link]).map(\.id), ["link", "web.google"])
+        // An answer that arrives later takes the untouched selection, but not one the user moved.
+        let web = Candidate(open, id: "web"), other = Candidate(open, id: "other")
+        XCTAssertEqual(Palette.selection(0, on: "web", in: [link, web]), 0)
+        XCTAssertEqual(Palette.selection(1, on: "other", in: [link, web, other]), 2)
+        launcher.preferences.mode = .off
+        XCTAssertEqual(launcher.search("g foo", commands: [], value: .none, keyword: link).map(\.id), ["link"])
+        launcher.preferences.mode = .always
+        let item = try XCTUnwrap(search("YT  日本語 C++ & #1 ").first)
+        XCTAssertEqual(item.id, "web.youtube")
+        launcher.preferences.mode = .off
+        XCTAssertTrue(search("yt weather").isEmpty)
+        guard case .text(let term) = item.value else { return XCTFail() }
+        XCTAssertEqual(term, "日本語 C++ & #1")
+        let url = try XCTUnwrap(WebSearch.google.url(for: term))
+        XCTAssertTrue(url.absoluteString.contains("C%2B%2B"))
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                       [URLQueryItem(name: "q", value: term)])
+    }
+
+    @MainActor func testCalculator() async throws {
+        func plain(_ text: String) -> Answer? {
+            guard case .answer(let answer) = Calculator.answer(text) else { return nil }
+            return answer
+        }
+        func copy(_ text: String) -> String? { plain(text)?.copy }
+        for (input, result) in [
+            "12*(3+4)": "84", "0.1+0.2": "0.3", "-2^2": "-4", "2^3^2": "512", "2^-1": "0.5",
+            "200*10%": "20", "200+10%": "220", "200-10%": "180", "1,200 × 2": "2400",
+            "（１＋２）÷４": "0.75", "1/3": "0.3333333333",
+            "10 km to mi": "6.2137", "10kmをマイルに": "6.2137", "72f to c": "22.2222", "-40 °F in °C": "-40", "32 f to c": "0",
+            "10 in to cm": "25.4", "10 cm in in": "3.937", "1 lb to kg": "0.4536", "1坪を m2": "3.3058",
+            "1 gal to l": "3.7854", "100 km/h to mph": "62.1371", "90 min to h": "1.5",
+            "100 mb to gb": "0.1", "8 Mb to MB": "1", "1 Mb to Kb": "1000", "1 GiB to MB": "1073.7418",
+        ] { XCTAssertEqual(copy(input), result, input) }
+        for input in [
+            "", "42", "-5", "2+", "(1+2", "1/0", "2^0.5", "9^9^9", "1,20+1", "2026-12-22", "2026/12/22", "03-1234-5678",
+            "5 m to kg", "10 km", "10 km to", "c++", String(repeating: "(", count: 10_000) + "1",
+        ] { XCTAssertNil(copy(input), input) }
+        XCTAssertEqual(plain("1000*1234.5")?.text, "1,234,500")
+        XCTAssertEqual(
+            plain("72f to c"),
+            Answer(input: "72f", inputLabel: "Fahrenheit", text: "22.2222 °C", label: "Celsius", copy: "22.2222", source: nil))
+
+        let xml = Data("""
+            <Envelope><Cube><Cube time='2026-12-21'><Cube currency='USD' rate='1.0707'/>
+            <Cube currency='JPY' rate='173.05'/><Cube currency='GBP' rate='0.83743'/></Cube></Cube></Envelope>
+            """.utf8)
+        let rates = try XCTUnwrap(Rates(xml: xml))
+        func money(_ text: String) -> Answer? {
+            guard case .answer(let answer) = Calculator.answer(text, rates: rates, local: "JPY") else { return nil }
+            return answer
+        }
+        XCTAssertEqual(
+            money("100 usd to jpy"),
+            Answer(
+                input: "100 usd", inputLabel: "US Dollar", text: "¥16,162", label: "Japanese Yen", copy: "16162",
+                source: "ECB · 2026-12-21"))
+        XCTAssertEqual(money("1usd")?.text, "¥162")
+        XCTAssertNil(money("100円"))
+        XCTAssertEqual(money("5.5 eur to usd")?.text, "$5.89")
+        for text in ["$100 to ¥", "100ドルを円", "100 USD in yen"] { XCTAssertEqual(money(text)?.copy, "16162", text) }
+        XCTAssertEqual(money("1 eur to usd")?.copy, "1.07")
+        XCTAssertEqual(money("0.5 jpy to usd")?.copy, "0.003094")
+        XCTAssertEqual(money("1ポンドを円")?.copy, "207")
+        XCTAssertEqual(money("1ポンドをkg")?.copy, "0.4536")
+        XCTAssertNil(money("100 usd to twd"))
+        XCTAssertEqual(Calculator.answer("100 usd to jpy"), .needsRates)
+        XCTAssertTrue(Calculator.usesRates("100 usd to jpy"))
+        XCTAssertTrue(Calculator.usesRates("100 usd", local: "JPY"))
+        for text in ["100 jpy", "1 lb to kg", "10 km", "1+1"] { XCTAssertFalse(Calculator.usesRates(text, local: "JPY"), text) }
+        for bad in ["", "<a/>", "<Cube time='2026-12-21'><Cube currency='USD' rate='0'/></Cube>"] {
+            XCTAssertNil(Rates(xml: Data(bad.utf8)), bad)
+        }
+
+        var saves = 0
+        let start = Date(timeIntervalSince1970: 0)
+        let good = ExchangeRates(nil, save: { _ in saves += 1 }, fetch: { xml })
+        let first = try XCTUnwrap(good.refresh(now: start))
+        XCTAssertNil(good.refresh(now: start))  // Still fetching.
+        await first.value
+        XCTAssertEqual(good.rates, rates)
+        XCTAssertEqual(saves, 1)
+        XCTAssertNil(good.refresh(now: start + 6 * 3600 - 1))
+        XCTAssertNotNil(good.refresh(now: start + 6 * 3600))
+        let old = SavedRates(rates: rates, fetched: start - 7 * 3600)
+        let broken = ExchangeRates(old, save: { _ in XCTFail() }, fetch: { Data("<a/>".utf8) })
+        await broken.refresh(now: start)?.value
+        XCTAssertEqual(broken.rates, rates)
+        XCTAssertEqual(broken.status, "Exchange rates are unavailable")
+        XCTAssertNil(broken.refresh(now: start + 59))
+        XCTAssertNotNil(broken.refresh(now: start + 60))
+    }
+
+    @MainActor func testRetinaImageAndClipboard() async throws {
+        let bitmap = try XCTUnwrap(
+            CGContext(
+                data: nil, width: 600, height: 400, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let frame = Frame(try XCTUnwrap(bitmap.makeImage()), scale: 2)
+        XCTAssertEqual(frame.preview.size, CGSize(width: 300, height: 200))
+        let png = try XCTUnwrap(NSBitmapImageRep(data: try frame.pngData()))
+        XCTAssertEqual(png.pixelsWide, 600)
+        XCTAssertEqual(png.size.width, 300, accuracy: 1)
+
+        // 左半分が白、右半分が赤
+        bitmap.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        bitmap.fill(CGRect(x: 0, y: 0, width: 300, height: 400))
+        bitmap.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        bitmap.fill(CGRect(x: 300, y: 0, width: 300, height: 400))
+        let photo = Frame(try XCTUnwrap(bitmap.makeImage()), scale: 2)
+        func mark(_ tool: Tool, _ path: CGPoint...) -> Mark? { .drawn(tool, path, ink: .blue, weight: .medium) }
+        let renderer = Renderer(scale: 2)
+        let black: [UInt8] = [0, 0, 0, 255]
+        let original = try pixels(photo.pixels)
+        // 右下から左上へ、画像の外から引く
+        let hidden = try XCTUnwrap(mark(.blackOut, CGPoint(x: 650.5, y: 300.5), CGPoint(x: 500.5, y: 200.5)))
+        let censored = try renderer.flatten([hidden], on: photo)
+        XCTAssertEqual(CGSize(width: censored.pixels.width, height: censored.pixels.height), CGSize(width: 600, height: 400))
+        XCTAssertEqual(censored.pointSize, photo.pointSize)
+        let covered = try pixels(censored.pixels)
+        XCTAssertTrue((200...300).allSatisfy { y in (500..<600).allSatisfy { covered($0, y) == black } })
+        for (x, y) in [(499, 250), (550, 199), (550, 301)] { XCTAssertEqual(covered(x, y), original(x, y)) }
+        // 黒塗りの下の色はモザイクを重ねても現れない
+        let coarse = try XCTUnwrap(mark(.mosaic, CGPoint(x: 510, y: 210), CGPoint(x: 590, y: 290)))
+        let both = try pixels(renderer.flatten([hidden, coarse], on: photo).pixels)
+        XCTAssertTrue((210..<290).allSatisfy { y in (510..<590).allSatisfy { both($0, y) == black } })
+        let edge = try XCTUnwrap(mark(.mosaic, CGPoint(x: 280, y: 0), CGPoint(x: 330, y: 40)))
+        let mixed = try pixels(renderer.flatten([edge], on: photo).pixels)
+        for y in 0..<32 { for x in 280..<312 { XCTAssertEqual(mixed(x, y), mixed(280, 0)) } }
+        XCTAssertEqual(Int(mixed(280, 0)[1]), 255 * 20 / 32, accuracy: 2)  // 白 20 列と赤 12 列の平均
+        XCTAssertEqual(mixed(329, 39), original(329, 39))
+        let sliver = Frame(try XCTUnwrap(photo.pixels.cropping(to: CGRect(x: 298, y: 0, width: 3, height: 1))), scale: 2)
+        let whole = Mark(shape: .mosaic(CGRect(x: 0, y: 0, width: 3, height: 1)), ink: .red, weight: .small)
+        let blended = try pixels(renderer.flatten([whole], on: sliver).pixels)
+        XCTAssertEqual(blended(0, 0), blended(2, 0))
+        let dot = try pixels(renderer.flatten([XCTUnwrap(mark(.pen, CGPoint(x: 100, y: 50)))], on: photo).pixels)
+        XCTAssertNotEqual(dot(100, 50), original(100, 50))
+        XCTAssertEqual(dot(100, 350), original(100, 350))  // 上下が反転しない
+        let point = CGPoint(x: 100, y: 50)
+        for tool in [Tool.arrow, .rectangle, .text, .mosaic, .blackOut] { XCTAssertNil(mark(tool, point), "\(tool)") }
+
+        var history = MarkHistory()
+        func note(_ text: String) -> Mark { Mark(shape: .text(text, at: point), ink: .red, weight: .large) }
+        history.setText(note(" \n"), replacing: nil)
+        XCTAssertFalse(history.canUndo)
+        history.setText(note("確認"), replacing: nil)
+        history.setText(note("確認"), replacing: 0)
+        history.setText(note("確認済み"), replacing: 0)
+        history.undo()
+        XCTAssertEqual(history.marks, [note("確認")])
+        history.setText(note(""), replacing: 0)
+        XCTAssertEqual(history.marks, [])
+        XCTAssertFalse(history.canRedo)
+        history.undo()
+        XCTAssertEqual(history.marks, [note("確認")])
+        history.redo()
+        XCTAssertEqual(history.marks, [])
+        history.undo()
+        history.add(hidden)
+        XCTAssertFalse(history.canRedo)
+        XCTAssertEqual(history.marks, [note("確認"), hidden])
+        let inside = CGPoint(x: 110, y: 60)
+        let frameAround = try XCTUnwrap(mark(.rectangle, CGPoint(x: 80, y: 30), CGPoint(x: 400, y: 200)))
+        let cover = try XCTUnwrap(mark(.blackOut, CGPoint(x: 80, y: 30), CGPoint(x: 400, y: 200)))
+        XCTAssertEqual(renderer.text(at: inside, in: [note("確認"), frameAround]), 0)
+        XCTAssertNil(renderer.text(at: inside, in: [note("確認"), cover]))
+        XCTAssertNil(renderer.text(at: CGPoint(x: 90, y: 60), in: [note("確認")]))
+
+        XCTAssertEqual(
+            fittedRect(photo.pointSize, in: CGSize(width: 1000, height: 1000)), CGRect(x: 350, y: 400, width: 300, height: 200))
+        XCTAssertEqual(
+            fittedRect(CGSize(width: 2000, height: 1000), in: CGSize(width: 1000, height: 1000)),
+            CGRect(x: 0, y: 250, width: 1000, height: 500))
+        let session = AnnotationSession(photo)
+        session.change { $0.add(hidden) }
+        XCTAssertEqual(try pixels(session.composite)(550, 250), black)
+        // 確定前の文字も出力に入り、失敗しても編集内容は残る
+        session.commitUnfinished = { session.change { $0.setText(note("確認"), replacing: nil) } }
+        let refused = try await session.finish { _ in
+            XCTAssertTrue(session.busy)
+            return false
+        }
+        XCTAssertNil(refused)
+        XCTAssertFalse(session.busy)
+        XCTAssertEqual(session.history.marks, [hidden, note("確認")])
+        session.commitUnfinished = {}
+        var sent: Frame?
+        let finished = try await session.finish { sent = $0; return true }
+        XCTAssertTrue(try XCTUnwrap(finished) === sent)
+        XCTAssertEqual(try pixels(XCTUnwrap(finished).pixels)(550, 250), black)
+        session.change { $0.undo() }
+        session.change { $0.undo() }
+        let untouched = try await session.finish(nil)
+        XCTAssertEqual(try pixels(XCTUnwrap(untouched).pixels)(550, 250), original(550, 250))
+        // ドラッグの途中で終えても、画面で隠した範囲は出力でも隠れる
+        let canvas = AnnotationCanvas(session)
+        canvas.frame = CGRect(x: 0, y: 0, width: 332, height: 232)  // 余白 16 pt、等倍
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(
+                .mouseEvent(
+                    with: type, location: canvas.convert(CGPoint(x: x + 16, y: y + 16), to: nil), modifierFlags: [],
+                    timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        session.tool = .blackOut
+        canvas.mouseDown(with: try mouse(.leftMouseDown, 250, 100))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, 290, 140))
+        XCTAssertTrue(canvas.hasUnfinishedMark)
+        let early = try await session.finish(nil)
+        canvas.mouseUp(with: try mouse(.leftMouseUp, 290, 140))
+        XCTAssertEqual(try pixels(XCTUnwrap(early).pixels)(550, 250), black)
+        XCTAssertEqual(session.history.marks.count, 1)
+        // 入力中の取り消しは、描いたものに触れない
+        session.tool = .text
+        canvas.mouseDown(with: try mouse(.leftMouseDown, 20, 50))
+        canvas.undo()
+        XCTAssertNotNil(canvas.textView)
+        XCTAssertEqual(session.history.marks.count, 1)
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try Clipboard.copy(frame.preview, to: board)
+        XCTAssertEqual(NSImage(pasteboard: board)?.size, frame.pointSize)
+        let revision = board.changeCount
+        try Clipboard.copy("new" as NSString, expected: revision, to: board)
+        XCTAssertThrowsError(try Clipboard.copy("late" as NSString, expected: revision, to: board))
+        XCTAssertEqual(board.string(forType: .string), "new")
+
+        func put(_ values: [String: String]) {
+            // Items reject names that aren’t UTIs, such as Typinator’s marker.
+            board.declareTypes(values.keys.map { .init($0) }, owner: nil)
+            for (type, value) in values { XCTAssertTrue(board.setString(value, forType: .init(type)), type) }
+        }
+        let text = NSPasteboard.PasteboardType.string.rawValue
+        let excluded: Set = ["com.apple.Passwords"]
+        put([text: "hello", "org.nspasteboard.source": "app.source"])
+        XCTAssertEqual(capture(from: board, front: "app.front", excluded: excluded),
+                       ClipboardCapture(payload: .text("hello"), source: "app.source"))
+        XCTAssertNil(capture(from: board, front: "com.apple.Passwords", excluded: excluded))
+        for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType", "org.nspasteboard.AutoGeneratedType",
+                       "de.petermaurer.TransientPasteboardType", "com.typeit4me.clipping", "Pasteboard generator type",
+                       "com.agilebits.onepassword", "public.file-url"] {
+            put([text: "secret", marker: "file:///tmp/a"])
+            XCTAssertNil(capture(from: board, front: nil, excluded: []), marker)
+        }
+        put([text: " \n"])
+        XCTAssertNil(capture(from: board, front: nil, excluded: []))
+        XCTAssertNil(ClipboardCapture(payload: .text(String(repeating: "x", count: 1_000_001)), source: nil).content())
+        try Clipboard.copy(frame.preview, to: board)
+        guard case .image(let data, 600, 400) = capture(from: board, front: nil, excluded: [])?.content() else {
+            return XCTFail("Image was not captured")
+        }
+
+        var received = [ClipboardContent]()
+        var blocked = false
+        let watcher = ClipboardWatcher(board: board, blocked: { blocked }) { content, _, _ in received.append(content) }
+        watcher.start()
+        defer { watcher.stop() }
+        XCTAssertNil(watcher.check(front: nil))  // 開始前の内容
+        put([text: "next"])
+        XCTAssertEqual(watcher.check(front: "app")?.payload, .text("next"))
+        XCTAssertNil(watcher.check(front: "app"))
+        // Another app may clear the board first and add its content later.
+        board.clearContents()
+        XCTAssertNil(watcher.check(front: nil))
+        board.setString("late", forType: .string)
+        XCTAssertEqual(watcher.check(front: nil)?.payload, .text("late"))
+        put([text: "latest"])
+        await watcher.poll()
+        XCTAssertEqual(received, [.text("latest")])
+        // Nothing is read while macOS would ask or refuse, and that copy isn’t read later either.
+        blocked = true
+        put([text: "blocked"])
+        XCTAssertNil(watcher.check(front: nil))
+        blocked = false
+        XCTAssertNil(watcher.check(front: nil))
+        // A flush also waits for an image that is still converting.
+        try Clipboard.copy(frame.preview, to: board)
+        await watcher.flush()
+        XCTAssertEqual(received.count, 2)
+        try await watcher.write(.image(png: data, width: 600, height: 400), source: nil)
+        XCTAssertNil(watcher.check(front: nil))  // 履歴からの書き込みは記録し直さない
+        XCTAssertEqual(board.string(forType: .init("org.nspasteboard.source")), "")
+        XCTAssertNotNil(board.data(forType: .png))
+        XCTAssertNotNil(board.data(forType: .tiff))
+
+        put([text: "original", "public.html": "<b>original</b>", "org.nspasteboard.ConcealedType": ""])
+        await watcher.poll()
+        let count = received.count
+        let backup = try ClipboardBackup(of: board)
+        let loan = try ClipboardLoan("snippet", replacing: backup, on: board)
+        XCTAssertNil(watcher.check(front: nil))  // 一時的な内容は履歴に残さない
+        let unread = await loan.waitForRead(limit: .milliseconds(20))
+        XCTAssertFalse(unread)
+        XCTAssertEqual(board.string(forType: .string), "snippet")
+        let read = await loan.waitForRead(limit: .seconds(1))
+        XCTAssertTrue(read)
+        XCTAssertTrue(loan.restore())
+        watcher.ignoreCurrent()
+        await watcher.poll()
+        XCTAssertEqual(received.count, count)
+        XCTAssertEqual(board.string(forType: .string), "original")
+        XCTAssertEqual(board.string(forType: .html), "<b>original</b>")
+        XCTAssertEqual(board.string(forType: concealedType), "")
+        // 後から来たコピーは上書きしない
+        XCTAssertThrowsError(try ClipboardLoan("snippet", replacing: backup, on: board))  // 退避の後に変わった
+        XCTAssertEqual(board.string(forType: .string), "original")
+        let late = try ClipboardLoan("snippet", replacing: ClipboardBackup(of: board), on: board)
+        put([text: "newer"])
+        XCTAssertFalse(late.restore())
+        XCTAssertFalse(try late.keep())
+        XCTAssertEqual(board.string(forType: .string), "newer")
+        let kept = try ClipboardLoan("snippet", replacing: nil, on: board)
+        XCTAssertTrue(try kept.keep())
+        XCTAssertEqual(capture(from: board, front: nil, excluded: [])?.payload, .text("snippet"))
+    }
+
+    @MainActor func testClipboardHistory() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "history.sqlite")
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let old = now.addingTimeInterval(-86_400)
+        func at(_ seconds: Double) -> Date { now.addingTimeInterval(seconds) }
+        let store = HistoryStore(directory: folder)
+        let empty = try await store.search("")
+        XCTAssertEqual(empty, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))  // 読むだけでは作らない
+
+        let image = ClipboardContent.image(png: Data([1, 2, 3]), width: 1240, height: 680)
+        try await store.record(.text("100%_Git\n" + String(repeating: "x", count: 500)), source: "a", at: at(-300), keeping: old)
+        try await store.record(.text("か\u{3099}ぞう"), source: nil, at: at(-301), keeping: old)
+        try await store.record(.text("later"), source: nil, at: at(-10), keeping: old)
+        try await store.record(image, source: "b", at: at(-20), keeping: old)  // 変換が遅れて後から届いた画像
+        var items = try await store.search("")
+        XCTAssertEqual(items.map(\.date), [at(-10), at(-20), at(-300), at(-301)])
+        XCTAssertEqual(items[1].title, "Image 1240×680")
+        XCTAssertEqual(items[2].title.count, 200)
+        XCTAssertFalse(items[2].title.contains("\n"))
+        for (query, count) in [("%_g", 1), ("%g", 0), ("がぞう", 1), ("image", 0)] {
+            let found = try await store.search(query)
+            XCTAssertEqual(found.count, count, query)
+        }
+
+        // 境界ちょうどは含み、選んだ後に増えた項目は残す
+        let selected = try await store.ids(in: .fiveMinutes, now: now)
+        XCTAssertEqual(Set(selected), Set(items.prefix(3).map(\.id)))
+        let all = try await store.ids(in: .all, now: now)
+        XCTAssertEqual(all.count, 4)
+        try await store.record(.text("new"), source: nil, at: now, keeping: old)
+        try await store.delete(selected)
+        items = try await store.search("")
+        XCTAssertEqual(items.map(\.title), ["new", "か\u{3099}ぞう"])
+        let gone = try await store.content(selected[0])
+        XCTAssertNil(gone)
+
+        // 同じ内容は ID を保って先頭へ移り、遅れて届いた古い日時では戻らない
+        let first = items[1].id
+        try await store.record(.text("か\u{3099}ぞう"), source: "c", at: at(5), keeping: old)
+        try await store.record(.text("か\u{3099}ぞう"), source: "d", at: at(1), keeping: old)
+        try await store.touch(items[0].id, at: at(3))
+        let reopened = HistoryStore(directory: folder)
+        items = try await reopened.search("")
+        XCTAssertEqual(items.map(\.id).first, first)
+        XCTAssertEqual(items.map(\.date), [at(5), at(3)])
+        XCTAssertEqual(items[0].source, "c")
+
+        try await reopened.record(image, source: nil, at: at(6), keeping: old, limit: 2)
+        items = try await reopened.search("")
+        XCTAssertEqual(items.map(\.date), [at(6), at(5)])
+        let restored = try await reopened.content(items[0].id)
+        XCTAssertEqual(restored, image)
+        try await reopened.prune(before: at(6))
+        items = try await reopened.search("")
+        XCTAssertEqual(items.count, 1)
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+
+        let damaged = folder.appending(path: "damaged")
+        try FileManager.default.createDirectory(at: damaged, withIntermediateDirectories: true)
+        let bytes = Data(repeating: 7, count: 4096)
+        try bytes.write(to: damaged.appending(path: "history.sqlite"))
+        do {
+            try await HistoryStore(directory: damaged).record(.text("x"), source: nil, at: now, keeping: old)
+            XCTFail("Damaged history was accepted")
+        } catch {}
+        XCTAssertEqual(try Data(contentsOf: damaged.appending(path: "history.sqlite")), bytes)
+
+        var saved: HistoryPreferences?
+        var failing = true
+        let history = ClipboardHistory(HistoryPreferences(), store: HistoryStore(directory: folder.appending(path: "live"))) {
+            if failing { throw Failure.invalid }
+            saved = $0
+        }
+        await history.record(.text("off"), source: nil, at: .now)
+        var preferences = history.preferences
+        preferences.enabled = true
+        do { try await history.update(preferences); XCTFail("Save failure was ignored") } catch {}
+        XCTAssertFalse(history.recording)
+        failing = false
+        try await history.update(preferences)
+        XCTAssertEqual(saved, preferences)
+        await history.record(.text("expired"), source: nil, at: .now.addingTimeInterval(-2 * 86_400))
+        await history.record(.text("on"), source: nil, at: .now)
+        preferences.days = 1
+        try await history.update(preferences)
+        let live = try await history.store.search("")
+        XCTAssertEqual(live.map(\.title), ["on"])
+
+        // Unreadable preferences must not expire entries under the default period.
+        try await history.store.record(
+            .text("month"), source: nil, at: .now.addingTimeInterval(-20 * 86_400), keeping: .distantPast)
+        let unreadable = ClipboardHistory(nil, store: history.store) { _ in }
+        await unreadable.start()
+        let kept = try await history.store.search("month")
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertFalse(unreadable.recording)
+
+        let broken = ClipboardHistory(preferences, store: HistoryStore(directory: damaged)) { _ in }
+        await broken.record(.text("x"), source: nil, at: .now)
+        XCTAssertNotNil(broken.issue)
+        XCTAssertFalse(broken.recording)
+
+        // 選択部分を読むための一時的なコピーは、元に戻し、記録もしない
+        let selection = NSPasteboard(name: .init(UUID().uuidString))
+        defer { selection.releaseGlobally() }
+        func write(_ text: String) {
+            selection.clearContents()
+            selection.setString(text, forType: .string)
+        }
+        var received = [ClipboardContent](), denied = false
+        write("before")
+        let reader = ClipboardWatcher(board: selection, blocked: { denied }) { content, _, _ in received.append(content) }
+        reader.start()
+        defer { reader.stop() }
+        let copied = try await reader.copiedText { write("selected") }
+        XCTAssertEqual(copied, "selected")
+        let nothing = try await reader.copiedText(limit: .milliseconds(20)) {}
+        XCTAssertNil(nothing)
+        do {
+            _ = try await reader.copiedText { throw Failure.accessibility }
+            XCTFail("Expected an error")
+        } catch { XCTAssertEqual(error as? Failure, .accessibility) }
+        // 続けて実行しても、戻したクリップボードを選択部分として読まない
+        let ongoing = Task { try await reader.copiedText(limit: .milliseconds(100)) {} }
+        try await Task.sleep(for: .milliseconds(20))
+        do {
+            _ = try await reader.copiedText(limit: .milliseconds(20)) { XCTFail("Copied twice at once") }
+            XCTFail("Expected an error")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        _ = try await ongoing.value
+        denied = true
+        do {
+            _ = try await reader.copiedText { XCTFail("Copied without access to the clipboard") }
+            XCTFail("Expected an error")
+        } catch {}
+        denied = false
+        XCTAssertEqual(selection.string(forType: .string), "before")
+        await reader.poll()
+        XCTAssertEqual(received, [])
+        write("newer")
+        let later = try await reader.copiedText { write("selected") }
+        XCTAssertEqual(later, "selected")
+        XCTAssertEqual(received, [.text("newer")])
+        XCTAssertEqual(selection.string(forType: .string), "newer")
+    }
+
+    @MainActor func testHistoryPanel() async throws {
+        var stored = (1...3).map { ClipboardEntry(id: Int64($0), title: "\($0)", isImage: false, source: nil, date: .now) }
+        var deleted = [[Int64]]()
+        var used = [(Int64, Bool)]()
+        var closes = 0
+        var slow: CheckedContinuation<Void, Never>?
+        let actions = HistoryActions(
+            search: { query in
+                if query == "slow" { await withCheckedContinuation { slow = $0 } }
+                return query == "3" ? stored.filter { $0.id == 3 } : stored
+            },
+            content: { _ in .text("") },
+            ids: { $0 == .fiveMinutes ? [] : stored.map(\.id) },
+            delete: { ids in
+                deleted.append(ids)
+                stored.removeAll { ids.contains($0.id) }
+            },
+            use: { used.append(($0.id, $2)) }, settings: {})
+        var model = HistoryModel(actions, invocation: context) { closes += 1 }
+
+        model.query = "slow"
+        let stale = Task { await model.reload() }
+        while slow == nil { await Task.yield() }
+        model.query = "3"
+        await model.reload()
+        slow?.resume()
+        await stale.value
+        XCTAssertEqual(model.entries.map(\.id), [3])
+        await model.handle(.cancel)
+        XCTAssertEqual(model.query, "")
+        XCTAssertEqual(model.entries.count, 3)
+
+        // A new query selects its first result, even when Return arrives before the results.
+        model.selection = 2
+        model.query = "all"
+        await model.handle(.copy)
+        XCTAssertEqual(used.map(\.0), [1])
+        // A closed panel ignores keys that were still waiting.
+        await model.handle(.accept)
+        XCTAssertEqual(used.count, 1)
+        XCTAssertEqual(closes, 1)
+        model = HistoryModel(actions, invocation: context) { closes += 1 }
+        slow = nil
+        model.query = "slow"
+        let waiting = Task { await model.handle(.accept) }
+        while slow == nil { await Task.yield() }
+        model.dismiss()
+        slow?.resume()
+        await waiting.value
+        XCTAssertEqual(used.count, 1)
+        used = []
+        closes = 0
+        model = HistoryModel(actions, invocation: context) { closes += 1 }
+        await model.reload()
+
+        // A copy recorded while the list is open appears without moving the selection.
+        stored.insert(ClipboardEntry(id: 9, title: "9", isImage: false, source: nil, date: .now), at: 0)
+        await model.reload()
+        XCTAssertEqual(model.entries.first?.id, 9)
+        XCTAssertEqual(model.selection, 1)
+        stored.removeFirst()
+        await model.reload()
+
+        model.selection = 2
+        await model.handle(.delete)
+        XCTAssertEqual(model.selection, 3)
+        await model.handle(.delete)
+        XCTAssertEqual(model.selection, 1)
+
+        await model.handle(.deleteEntries)
+        XCTAssertEqual(model.counts[.fiveMinutes], 0)
+        XCTAssertEqual(model.period, .fifteenMinutes)  // 0 件は選べない
+        await model.handle(.up)
+        XCTAssertEqual(model.period, .all)
+        await model.handle(.accept)
+        XCTAssertEqual(model.mode, .confirm(.all, [1]))
+        stored.append(ClipboardEntry(id: 4, title: "4", isImage: false, source: nil, date: .now))
+        await model.handle(.accept)  // 初期選択はキャンセル
+        XCTAssertEqual(model.mode, .periods)
+        XCTAssertEqual(deleted, [[2], [3]])
+        stored.removeLast()
+        await model.handle(.accept)
+        stored.append(ClipboardEntry(id: 4, title: "4", isImage: false, source: nil, date: .now))
+        await model.handle(.down)
+        await model.handle(.accept)
+        XCTAssertEqual(deleted.last, [1])
+        XCTAssertEqual(model.mode, .list)
+        XCTAssertEqual(model.entries.map(\.id), [4])
+
+        await model.handle(.accept)
+        XCTAssertEqual(used.map(\.1), [true])
+        XCTAssertEqual(closes, 1)
+
+        let lines = displayable("short\r\n" + String(repeating: "x", count: 5_000) + "\nend")
+            .components(separatedBy: .newlines)
+        XCTAssertLessThanOrEqual(lines.map(\.count).max() ?? 0, 2_000)
+        XCTAssertEqual(lines.joined(), "short" + String(repeating: "x", count: 5_000) + "end")
+        XCTAssertEqual(displayable("a\n\nb"), "a\n\nb")
+    }
+
+    @MainActor func testSystemCommands() {
+        let infos = SystemCommand.allCases.map(\.info)
+        for info in infos {
+            XCTAssertNotNil(NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil), info.id)
+        }
+        XCTAssertEqual(
+            Set(SystemCommand.allCases.filter { $0.info.confirmation != nil }),
+            [.restart, .shutDown, .logOut, .emptyTrash, .quitAll, .quitOthers])
+
+        let apps = [
+            RunningApp(pid: 1, bundleID: "com.apple.finder", regular: true),
+            RunningApp(pid: 2, bundleID: "a", regular: true), RunningApp(pid: 3, bundleID: nil, regular: true),
+            RunningApp(pid: 4, bundleID: "menu", regular: false), RunningApp(pid: 5, bundleID: "own", regular: true),
+        ]
+        XCTAssertEqual(quitTargets(apps, own: 5, keeping: nil), [2, 3])
+        XCTAssertEqual(quitTargets(apps, own: 5, keeping: 2), [3])
+
+        XCTAssertEqual(steppedVolume(0.5, by: 1), 0.5625)
+        XCTAssertEqual(steppedVolume(0.52, by: -1), 0.4375)
+        XCTAssertEqual(steppedVolume(0.99, by: 1), 1)
+        XCTAssertEqual(steppedVolume(0.01, by: -1), 0)
+
+        XCTAssertTrue(isEjectable(internal: false, removable: false, local: true))
+        XCTAssertTrue(isEjectable(internal: nil, removable: false, local: true))  // Disk image
+        XCTAssertTrue(isEjectable(internal: true, removable: true, local: true))  // Card in a built-in slot
+        XCTAssertFalse(isEjectable(internal: true, removable: false, local: true))
+        XCTAssertFalse(isEjectable(internal: nil, removable: true, local: false))  // Network
+
+        XCTAssertEqual(
+            scriptError("execution error: Not authorized to send Apple events. (-1743)") as? Failure, .automation)
+        XCTAssertTrue(scriptError("execution error: User canceled. (-128)") is CancellationError)
+        XCTAssertNotEqual(scriptError("execution error: Other (-1728)") as? Failure, .automation)
+
+        var answers = [Bool]()
+        var model = ConfirmationModel { answers.append($0) }
+        model.handle(.accept)  // Cancel is selected first.
+        model.handle(.toggle)
+        model.handle(.accept)  // Keys after the panel closes do nothing.
+        XCTAssertEqual(answers, [false])
+        model = ConfirmationModel { answers.append($0) }
+        model.handle(.toggle)
+        model.handle(.accept)
+        model.finish(false)
+        XCTAssertEqual(answers, [false, true])
+    }
+
+    @MainActor func testSnippets() async throws {
+        var library = SnippetPreferences()
+        func put(_ name: String, _ keyword: String?, _ text: String = "x") throws {
+            try library.put(Snippet(name: name, text: text, keyword: keyword))
+        }
+        try put("Address", ";addr", "Tokyo")
+        try put("b thanks", nil, "See the ADDRESS")
+        try put("A thanks", ";Addr2")
+        for bad in [";addr", ";a", ";address", "my mail", "it's", "a`b", "a\"b", "住所"] {
+            XCTAssertThrowsError(try put("bad", bad), bad)
+        }
+        XCTAssertThrowsError(try put(" ", nil))
+        XCTAssertThrowsError(try put("empty", nil, ""))
+        XCTAssertNoThrow(try put("limit", nil, String(repeating: "あ", count: 65_536)))
+        XCTAssertThrowsError(try put("long", nil, String(repeating: "あ", count: 65_537)))
+        library.snippets.removeAll { $0.name == "limit" }
+        XCTAssertEqual(library.search("").map(\.name), ["A thanks", "Address", "b thanks"])
+        XCTAssertEqual(library.search("addr").map(\.name), ["Address", "A thanks", "b thanks"])
+        XCTAssertEqual(library.search(";addr").map(\.name), ["Address", "A thanks"])
+
+        // 取り込みは繰り返しても増えず、既存の項目を変えない
+        let file = Data(#"[{"name":"Mail","text":"a@example.com","keyword":";mail","extra":1},{"name":"Other","text":"y","keyword":";addr"},{"name":"Address","text":"Tokyo","keyword":";addr"}]"#.utf8)
+        XCTAssertEqual(try library.merge(file), SnippetImport(added: 2, skipped: 1, withoutKeyword: 1))
+        XCTAssertEqual(try library.merge(file), SnippetImport(added: 0, skipped: 3, withoutKeyword: 0))
+        let before = library
+        XCTAssertThrowsError(try library.merge(Data(#"[{"name":"ok","text":"z"},{"name":"no text"}]"#.utf8)))
+        XCTAssertThrowsError(try library.merge(Data(#"[{"name":"ok","text":"z"},{"name":" ","text":"z"}]"#.utf8))) {
+            XCTAssertEqual($0.localizedDescription, "An item in this file has no name.")
+        }
+        XCTAssertEqual(library, before)
+        XCTAssertEqual(try JSONDecoder().decode(SnippetPreferences.self, from: JSONEncoder().encode(library)), library)
+
+        // Raycast の古い日付の書き方は、読み取れるものだけ直す
+        for (old, new) in [
+            (#"{date "YYYY-MM-dd'T'HH:mm:ssZ"}"#, #"{date format="yyyy-MM-dd'T'HH:mm:ssZ"}"#),
+            (#"a {time "'Y'HH" +3d  -1h} b"#, #"a {time format="'Y'HH" offset="+3d -1h"} b"#),
+            (#"{date "x" +3q}"#, #"{date "x" +3q}"#), (#"{date format="YYYY"} {cursor}"#, #"{date format="YYYY"} {cursor}"#),
+        ] { XCTAssertEqual(SnippetTemplate.converted(old), new) }
+        let dated = [Snippet(name: "Dated", text: #"{date "YYYY"}"#, keyword: "")]
+        XCTAssertEqual(library.merge(dated), SnippetImport(added: 1, skipped: 0, withoutKeyword: 0))
+        XCTAssertEqual(library.merge(dated), SnippetImport(added: 0, skipped: 1, withoutKeyword: 0))
+        XCTAssertEqual(library.snippets.last?.text, #"{date format="yyyy"}"#)
+        library.snippets[library.snippets.count - 1].text = dated[0].text  // 変換を始める前に取り込んだもの
+        XCTAssertEqual(
+            library.merge(dated + [Snippet(name: " ", text: "z")]),
+            SnippetImport(added: 0, skipped: 1, withoutKeyword: 0, invalid: 1))
+
+        func resolve(_ text: String, clipboard: String = "") -> (text: String, trailing: Int) {
+            SnippetTemplate(text).resolve(
+                clipboard: clipboard, now: Date(timeIntervalSince1970: 0), locale: Locale(identifier: "en_US_POSIX"),
+                timeZone: TimeZone(identifier: "UTC")!)
+        }
+        XCTAssertEqual(resolve(#"{date format="yyyy-MM-dd HH:mm" offset="+1M -1d +2h +5m"}"#).text, "1970-01-31 02:05")
+        XCTAssertEqual(resolve("{day} {day offset=-3d}").text, "Thursday Monday")
+        XCTAssertEqual(resolve("<{clipboard}>", clipboard: "{date}{cursor}").text, "<{date}{cursor}>")
+        let cursor = resolve("a{cursor}👩‍👩‍👧\r\nb")
+        XCTAssertEqual(cursor.text, "a👩‍👩‍👧\r\nb")
+        XCTAssertEqual(cursor.trailing, 3)
+        let ids = resolve("{uuid} {uuid}").text.split(separator: " ")
+        XCTAssertNotEqual(ids[0], ids[1])
+        let literal = #"{argument} {date offset="+ 2d"} {clipboard | trim} { return }"#
+        XCTAssertEqual(resolve(literal).text, literal)
+        XCTAssertEqual(SnippetTemplate(literal).problems, ["{argument}", #"{date offset="+ 2d"}"#, "{clipboard | trim}"])
+        XCTAssertEqual(resolve("{cursor}a{cursor}").text, "a{cursor}")
+        XCTAssertEqual(SnippetTemplate("{cursor}a{cursor}").problems, ["{cursor}"])
+
+        let items = [Snippet(name: "One", text: "1"), Snippet(name: "Two", text: "2")]
+        struct SaveError: Error {}
+        var fails = false, changes = 0
+        let saved = SnippetLibrary(SnippetPreferences()) { _ in if fails { throw SaveError() } }
+        saved.changed = { changes += 1 }
+        try saved.put(items[0])
+        fails = true
+        XCTAssertThrowsError(try saved.put(items[1]))
+        XCTAssertThrowsError(try saved.merge(file))
+        XCTAssertThrowsError(try saved.setEnabled(true))
+        XCTAssertEqual(saved.preferences.snippets, [items[0]])
+        XCTAssertFalse(saved.preferences.enabled)
+        XCTAssertEqual(changes, 1)
+        // 変更のある編集中の内容は、作成や別の編集で置き換えない
+        saved.edit(items[0].id)
+        saved.draft?.text = "changed"
+        saved.create()
+        XCTAssertEqual(saved.draft?.text, "changed")
+        XCTAssertTrue(saved.editing)
+        saved.draft?.text = items[0].text
+        // An open snippet without changes follows what sync applies, so saving it can’t bring the old one back.
+        var synced = saved.preferences
+        synced.snippets[0].text = "synced"
+        try saved.replace(synced) {}
+        XCTAssertEqual(saved.draft?.text, "synced")
+        XCTAssertFalse(saved.editing)
+        saved.create()
+        XCTAssertEqual(saved.draft?.name, "")
+        let broken = SnippetLibrary(nil, issue: "Unreadable") { _ in XCTFail("Overwrote a file that could not be read") }
+        XCTAssertThrowsError(try broken.put(items[0]))
+        var log = [String]()
+        func makeModel() -> SnippetModel {
+            SnippetModel(
+                SnippetActions(
+                    search: { query in items.filter { query.isEmpty || $0.name == query } },
+                    use: { log.append("\($2 ? "paste" : "copy") \($0.name)") }, create: { log.append("create") },
+                    edit: { id in log.append("edit \(items.first { $0.id == id }!.name)") }, settings: {}),
+                invocation: context, close: { log.append("close") })
+        }
+        var model = makeModel()
+        model.handle(.up)
+        XCTAssertEqual(model.selection, items[1].id)
+        model.handle(.accept)
+        model.handle(.accept)  // 閉じた後のキーは無視する
+        XCTAssertEqual(log, ["close", "paste Two"])
+        log = []
+        model = makeModel()
+        model.query = "none"
+        model.handle(.accept)
+        model.handle(.edit)
+        XCTAssertEqual(log, [])
+        model.handle(.cancel)
+        XCTAssertEqual(model.entries, items)
+        model.handle(.cancel)
+        XCTAssertEqual(log, ["close"])
+        for (key, result) in [(SnippetModel.Key.copy, "copy One"), (.edit, "edit One"), (.create, "create")] {
+            log = []
+            makeModel().handle(key)
+            XCTAssertEqual(log, ["close", result])
+        }
+    }
+
+    @MainActor func testQuicklinks() throws {
+        var saved = QuicklinkPreferences()
+        let library = QuicklinkLibrary(saved, reserved: { ["g", "google"] }) { saved = $0 }
+        func add(_ name: String, _ link: String, _ keyword: String? = nil) throws {
+            try library.put(Quicklink(id: UUID(), name: name, link: link, keyword: keyword))
+        }
+        func text(_ item: Candidate?) -> String? { if case .text(let text)? = item?.value { text } else { nil } }
+        try add("GitHub", "https://github.com/{query}", "gh")
+        try add("GitHub Search", "https://github.com/search?q={query}&type=code")
+        try add("Slack", "slack://open")
+        XCTAssertEqual(text(library.matches("GH a/b?c&d#e+f%日").keyword),
+            "https://github.com/a%2Fb%3Fc%26d%23e%2Bf%25%E6%97%A5")
+        XCTAssertEqual(library.matches("github search foo").named.compactMap(text),
+            ["https://github.com/search?q=foo&type=code"])
+        XCTAssertEqual(library.matches("github foo").named.compactMap(text), ["https://github.com/foo"])
+        XCTAssertNil(library.matches("gh ").keyword)
+        XCTAssertEqual(
+            Quicklink(name: "Wiki", link: "https://ja.example/日本?q={query}").url("a/日")?.absoluteString,
+            "https://ja.example/%E6%97%A5%E6%9C%AC?q=a%2F%E6%97%A5")
+        XCTAssertTrue(library.matches("slack foo").named.isEmpty)
+        XCTAssertEqual(library.matches("").links.map(\.fill), ["gh ", "GitHub Search ", nil])
+        XCTAssertEqual(Set(library.matches("").links.map(\.id)).count, 3)
+        XCTAssertEqual(
+            Quicklink(name: "Exact", link: #"https://a.example/?q="{query}" x"#).url("c+ 日")?.absoluteString,
+            "https://a.example/?q=%22c%2B%20%E6%97%A5%22%20x")
+        // A name that is a Web search word loses to it. A longer one doesn't.
+        let engines = QuicklinkLibrary(QuicklinkPreferences(), reserved: { ["google"] }) { _ in }
+        try engines.put(Quicklink(name: "Google", link: "https://a.example/{query}"))
+        try engines.put(Quicklink(name: "Google Maps", link: "https://b.example/{query}"))
+        XCTAssertTrue(engines.matches("google foo").named.isEmpty)
+        XCTAssertEqual(engines.matches("google maps foo").named.compactMap(text), ["https://b.example/foo"])
+        for (link, keyword) in [
+            ("https://a.example", "G"), ("https://a.example", "GH"), ("https://a.example", "a b"),
+            ("example.com", nil), ("localhost:3000", nil), ("https://", nil), ("file:///etc", nil), ("JavaScript:alert(1)", nil),
+            ("https://a.example/{clipboard}", nil), ("https://a.example/{", nil),
+        ] as [(String, String?)] { XCTAssertThrowsError(try add("Bad", link, keyword), link) }
+        XCTAssertThrowsError(try add(" ", "https://a.example"))
+        XCTAssertEqual(saved.links.count, 3)
+        let unreadable = QuicklinkLibrary(nil, reserved: { [] }) { _ in XCTFail() }
+        XCTAssertThrowsError(try unreadable.remove(UUID()))
+
+        let target = QuicklinkLibrary(QuicklinkPreferences(), reserved: { ["g"] }) { _ in }
+        let items = [
+            ("A", "https://a.example/{argument}", "a"), ("B", #"https://b.example/{argument name="x" default="y"}/{argument name="x"}"#, "g"),
+            ("C", "https://c.example/{Query}", nil), ("D", "https://d.example/{argument}/{argument}", nil),
+            ("E", "https://e.example/{clipboard}", nil), ("F", "~/Downloads", nil), ("G", "https://g.example/{argument | raw}", nil),
+        ].map { ImportedQuicklink(name: $0.0, link: $0.1, keyword: $0.2, opensWith: false) }
+        let result = try target.merge(items)
+        XCTAssertEqual(result.added, 3)
+        XCTAssertEqual(target.preferences.links.map(\.link),
+            ["https://a.example/{query}", "https://b.example/{query}/{query}", "https://c.example/{query}"])
+        XCTAssertEqual(target.preferences.links.map(\.keyword), ["a", nil, nil])
+        XCTAssertEqual(result.details, [
+            "B: Added without its keyword, which is already in use.", "B: Added without the argument’s default or options.",
+            "D: Skipped. Only one argument is supported.", "E: Skipped. It uses {clipboard}.",
+            "F: Skipped. Files and folders aren’t supported.", "G: Skipped. It changes the argument’s text.",
+        ])
+        let again = try target.merge(items)
+        XCTAssertEqual([again.added, again.existing], [0, 3])
+    }
+
+    @MainActor func testAppleShortcuts() async throws {
+        let id = "8AB3CAC1-6A19-499B-941D-CB7D4CBDE2A1"
+        let other = "6357CBB0-5EE3-4BF8-8FF1-A6A61AC24B4F"
+        let output = "画像を縮小 (50%) (\(id))\nbroken\nLeft (\(other))\n"
+        let parsed = AppleShortcut.parse(output)
+        XCTAssertEqual(parsed.map(\.name), ["画像を縮小 (50%)", "Left"])
+        XCTAssertEqual(parsed.map(\.id.uuidString), [id, other])
+        XCTAssertEqual(shortcutError("Error: Not found\n"), .message("Not found"))
+        XCTAssertEqual(shortcutError(""), .message("Couldn’t run the shortcut."))
+
+        let source = ShortcutSource(output)
+        let library = AppleShortcutLibrary { try await source.list() }
+        var changes = 0
+        library.changed = { changes += 1 }
+        async let first: Void = library.refresh()
+        async let second: Void = library.refresh()
+        _ = await (first, second)
+        let calls = await source.calls
+        XCTAssertEqual(calls, 1)
+        await library.refresh()
+        await source.set(nil)
+        await library.refresh()
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(library.candidates.map(\.id), ["shortcut:" + id, "shortcut:" + other])
+        XCTAssertTrue(library.candidates.allSatisfy(\.allowsShortcut))
+
+        let launcher = Launcher()
+        launcher.preferences.mode = .off
+        func search(_ query: String) -> [String] {
+            launcher.search(
+                query, commands: [Descriptor("app", "Leftovers", "")], value: .none, links: library.candidates
+            ).map(\.id)
+        }
+        XCTAssertEqual(search(""), ["app"])
+        XCTAssertEqual(search("lef"), ["app", "shortcut:" + other])
+        launcher.disabled = ["shortcut:" + other]
+        XCTAssertEqual(search("lef"), ["app"])
+    }
+
+    @MainActor func testAssistant() async throws {
+        func lines(_ body: String) -> AsyncThrowingStream<String, Error> {
+            AsyncThrowingStream { stream in
+                for line in body.split(separator: "\n") { stream.yield(String(line)) }
+                stream.finish()
+            }
+        }
+        func delta(_ text: String, _ finish: String = "null") -> String {
+            #"data: {"choices":[{"finish_reason":\#(finish),"delta":{"content":"\#(text)","extra":[1]}}]}"# + "\n"
+        }
+        let done = #"data: {"choices":[{"finish_reason":null,"delta":{"role":"assistant"}}]}"# + "\n: comment\n"
+            + delta("こん") + delta(#"にちは\n"#, #""stop""#) + #"data: {"choices":[],"usage":{}}"# + "\ndata: [DONE]"
+
+        for (languages, expected) in [
+            (["ja-JP", "en-JP"], "If the text is mainly in Japanese, translate it into English. Otherwise, translate it into Japanese."),
+            (["en-US", "en-GB", "fr-FR"], "If the text is mainly in English, translate it into French. Otherwise, translate it into English."),
+            (["zh-Hant-TW"], "Otherwise, translate it into Chinese, Traditional."),
+            (["en-US"], "Translate the text into English."),
+        ] { XCTAssertTrue(translationPrompt(languages: languages).contains(expected), expected) }
+        for (languages, expected) in [(["ja-JP", "en-JP"], "in Japanese"), ([], "in English")] {
+            XCTAssertTrue(summaryPrompt(languages: languages).contains(expected), expected)
+        }
+
+        var sent = [URLRequest]()
+        var key: String? = "k"
+        func makeAssistant(
+            save: @escaping (AssistantPreferences) throws -> Void = { _ in },
+            send: @escaping (URLRequest) async throws -> (AsyncThrowingStream<String, Error>, Int)
+        ) -> Assistant {
+            Assistant(
+                AssistantPreferences(), issue: nil, key: APIKey(read: { key }, write: { key = $0 }), send: send, save: save)
+        }
+        let assistant = makeAssistant {
+            sent.append($0)
+            return (lines(done), 200)
+        }
+        let limit = String(repeating: "あ", count: 10_000)
+        // 選択部分を置き換えても、前後の空白と改行が残る
+        for (text, expected) in [(" secret\n", " こんにちは\n"), (limit, "こんにちは")] {
+            let answer = try await assistant.translate(text)
+            XCTAssertEqual(answer, expected)
+        }
+        sent.removeLast()
+        var partial = [String]()
+        let streamed = try await assistant.translate(" secret\n") { partial.append($0) }
+        XCTAssertEqual(streamed, " こんにちは\n")
+        XCTAssertEqual(partial, ["こん", "こんにちは\n"])
+        for (body, status, message) in [
+            (delta("こん", #""length""#), 200, "The answer was cut off."),
+            (delta("こん"), 200, "The answer was cut off."),
+            (delta("こん") + #"data: {"error":{"message":"Overloaded."}}"#, 200, "Overloaded."),
+            (#"{"error":{"message":"Invalid credential"}}"#, 401, "Check your OpenCode Go API key in Settings."),
+            ("{\"error\":\n{\"message\":\"Limit reached.\"}}", 429, "Limit reached."),
+            ("<html>", 502, "OpenCode Go didn’t return an answer."),
+            (delta(" ", #""stop""#), 200, "OpenCode Go didn’t return an answer."),
+            // 読めない部分を飛ばすと、抜けた文章が完成したように見える
+            (delta("こん") + "data: {\"choices\n" + delta("は", #""stop""#), 200, "OpenCode Go sent an answer that can’t be read."),
+        ] {
+            do {
+                _ = try await makeAssistant(send: { _ in (lines(body), status) }).translate("x")
+                XCTFail(message)
+            } catch { XCTAssertEqual(error as? Failure, .message(message)) }
+        }
+        // JSON の中の U+2028 と U+0085 は行の区切りではない
+        let bytes = AsyncStream<UInt8> { stream in
+            for byte in "data: a\u{2028}b\u{85}c\r\n\r\nlast".utf8 { stream.yield(byte) }
+            stream.finish()
+        }
+        var split = [String]()
+        for try await line in Assistant.lines(of: bytes) { split.append(line) }
+        XCTAssertEqual(split, ["data: a\u{2028}b\u{85}c", "", "last"])
+        XCTAssertEqual(sent[0].url?.absoluteString, "https://opencode.ai/inference/go/openai/v1/chat/completions")
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Authorization"), "Bearer k")
+        XCTAssertTrue(try XCTUnwrap(sent[0].value(forHTTPHeaderField: "User-Agent")).hasPrefix("Capeshift/"))
+        let sessions = Set(sent.compactMap { $0.value(forHTTPHeaderField: "x-opencode-session") })
+        XCTAssertEqual(sessions.count, 2)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(sent[0].httpBody)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, "muse-ember-1.1")
+        XCTAssertEqual(body["reasoning_effort"] as? String, "minimal")
+        XCTAssertEqual(body["stream"] as? Bool, true)
+        let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+        XCTAssertEqual(messages.map { $0["role"] }, ["system", "user"])
+        XCTAssertEqual(messages[1]["content"], " secret\n")
+        XCTAssertFalse(try XCTUnwrap(messages[0]["content"]).contains("secret"))
+
+        // 要約は翻訳より長い文章を受け取り、前後の空白を残さない
+        let article = " " + String(repeating: "あ", count: 49_999)
+        let summary = try await assistant.summarize(article)
+        XCTAssertEqual(summary, "こんにちは")
+        let summaryBody = try XCTUnwrap(sent.removeLast().httpBody.map { String(decoding: $0, as: UTF8.self) })
+        XCTAssertTrue(summaryBody.contains("You summarize text."))
+        do {
+            _ = try await assistant.summarize(article + "あ")
+            XCTFail("Expected an error")
+        } catch { XCTAssertEqual(error as? Failure, .message("Select up to 50,000 characters.")) }
+        // 長いページは断らず、先頭だけを要約したと示す
+        for (page, expected) in [("短い", "こんにちは"), (String(repeating: "あ", count: 100_001), "こんにちは\n\n(First 100,000 characters only)")] {
+            let summary = try await assistant.summarizePage(page)
+            XCTAssertEqual(summary, expected)
+        }
+        XCTAssertEqual(
+            try sent.suffix(2).map { request -> Int? in
+                let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+                return (body?["messages"] as? [[String: String]])?.last?["content"]?.count
+            }, [2, 100_000])
+        sent.removeLast(2)
+
+        key = nil
+        for (text, message) in [
+            (" \n", "Select some text first."), (limit + "あ", "Select up to 10,000 characters."),
+            ("x", "Enter your OpenCode Go API key in Settings."),
+        ] {
+            do {
+                _ = try await assistant.translate(text)
+                XCTFail(message)
+            } catch { XCTAssertEqual(error as? Failure, .message(message)) }
+        }
+        XCTAssertEqual(sent.count, 2)
+        try assistant.setKey(" new\n")
+        XCTAssertEqual(key, "new")
+        XCTAssertThrowsError(try assistant.setKey(" "))
+        XCTAssertEqual(key, "new")
+
+        for (error, expected) in [
+            (URLError(.timedOut), "The answer took too long." as String?), (URLError(.cancelled), nil),
+        ] {
+            do {
+                _ = try await makeAssistant(send: { _ in throw error }).translate("x")
+                XCTFail("Expected an error")
+            } catch {
+                if let expected { XCTAssertEqual(error as? Failure, .message(expected)) } else { XCTAssertTrue(error is CancellationError) }
+            }
+        }
+
+        var on = AssistantPreferences()
+        on.enabled = true
+        let failing = makeAssistant(save: { _ in throw Failure.invalid }, send: { _ in throw Failure.invalid })
+        XCTAssertThrowsError(try failing.update(on))
+        XCTAssertFalse(failing.preferences.enabled)
+        let unreadable = Assistant(nil, issue: "Unreadable") { _ in XCTFail("Overwrote a file that could not be read") }
+        XCTAssertThrowsError(try unreadable.update(on)) { XCTAssertEqual($0 as? Failure, .message("Unreadable")) }
+
+        // 要約は記号を消して整形し、翻訳は記号もそのまま示す
+        let source = "## 題名\n\n本文は**大事**\n\n- 一つ\n- 二つ"
+        XCTAssertEqual(answerText(source, markdown: false).string, source)
+        let styled = answerText(source, markdown: true)
+        XCTAssertEqual(styled.string, "題名\n本文は大事\n•\t一つ\n•\t二つ")
+        func font(_ word: String) throws -> NSFont {
+            let range = (styled.string as NSString).range(of: word)
+            return try XCTUnwrap(styled.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont)
+        }
+        XCTAssertGreaterThan(try font("題名").pointSize, try font("本文").pointSize)
+        XCTAssertNotEqual(try font("大事"), try font("本文"))
+
+        var log = [String]()
+        // 届いた途中の記号は見せない
+        for (part, shown) in [("a\n##", "a"), ("本文は**大", "本文は大"), ("本文は**大事**", "本文は大事"), ("本文は**", "本文は"), ("a\n-", "a")] {
+            XCTAssertEqual(answerText(part, markdown: true, partial: true).string, shown, part)
+        }
+        XCTAssertEqual(answerText("2 ** 3", markdown: true).string, "2 ** 3")
+        func makeModel(replaces: Bool = true, _ load: @escaping () async throws -> String) -> AnswerModel {
+            AnswerModel(
+                AnswerActions(
+                    copy: { log.append("copy " + $0) }, replace: { text, _ in log.append("replace " + text) },
+                    settings: {}),
+                invocation: context, replaces: replaces, markdown: false, load: { _ in try await load() }, close: { log.append("close") })
+        }
+        for (key, result) in [(AnswerModel.Key.copy, "copy 訳文"), (.replace, "replace 訳文")] {
+            log = []
+            let model = makeModel { "訳文" }
+            model.handle(key)  // 処理中は何もしない
+            XCTAssertEqual(log, [])
+            await model.start()
+            XCTAssertEqual(model.state, .done("訳文"))
+            model.handle(key)
+            model.handle(.copy)  // 閉じた後のキーは無視する
+            XCTAssertEqual(log, ["close", result])
+        }
+        log = []
+        // ページの要約には、置き換える選択部分がない
+        var model = makeModel(replaces: false) { "要約" }
+        await model.start()
+        model.handle(.replace)
+        XCTAssertEqual(log, [])
+        model = makeModel { throw Failure.message("No") }
+        await model.start()
+        XCTAssertEqual(model.state, .failed("No"))
+        model.handle(.copy)
+        model.handle(.cancel)
+        XCTAssertEqual(log, ["close"])
+        var show: ((String) -> Void)!
+        var finish: CheckedContinuation<String, Error>?
+        model = AnswerModel(
+            AnswerActions(copy: { log.append("copy " + $0) }, replace: { _, _ in }, settings: {}), invocation: context,
+            replaces: true, markdown: false,
+            load: { partial in
+                show = partial
+                return try await withCheckedThrowingContinuation { finish = $0 }
+            }, close: {})
+        let streaming = Task { [model] in await model.start() }
+        while finish == nil { await Task.yield() }
+        show("途")
+        XCTAssertEqual(model.state, .partial("途"))
+        log = []
+        model.handle(.copy)  // 途中の文章はコピーしない
+        XCTAssertEqual(log, [])
+        finish?.resume(returning: "途中と最後")
+        await streaming.value
+        XCTAssertEqual(model.state, .done("途中と最後"))
+        show("遅れて届いた")
+        XCTAssertEqual(model.state, .done("途中と最後"))
+        var cancelled = false
+        model = makeModel {
+            do { try await Task.sleep(for: .seconds(60)) } catch { cancelled = true }
+            return "late"
+        }
+        let running = Task { [model] in await model.start() }
+        await Task.yield()
+        model.dismiss()
+        await running.value
+        XCTAssertTrue(cancelled)
+        XCTAssertEqual(model.state, .loading)  // 閉じた後の結果を反映しない
+    }
+
+    @MainActor func testBrowserPages() async throws {
+        @Sendable @MainActor func expect(
+            _ message: String, _ pages: BrowserPages, in app: String? = nil, line: UInt = #line
+        ) async {
+            do {
+                _ = try await pages.readPage(in: app)
+                XCTFail("Expected an error", line: line)
+            } catch { XCTAssertEqual(error as? Failure, .message(message), line: line) }
+        }
+        func until(line: UInt = #line, _ done: () -> Bool) async throws {
+            for _ in 0..<300 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(done(), line: line)
+        }
+        var saved = [PagePreferences]()
+        let pages = BrowserPages(PagePreferences(), port: 0, limit: .milliseconds(300)) { saved.append($0) }
+        XCTAssertEqual(pages.status, .off)
+        var on = PagePreferences()
+        on.enabled = true
+        try pages.update(on)
+        XCTAssertEqual(saved, [on])
+        try await until { pages.port != nil }
+        XCTAssertEqual(pages.status, .waiting)
+        await expect("Raycast Companion isn’t connected. Install it, or switch tabs in your browser once.", pages)
+
+        let port = try XCTUnwrap(pages.port)
+        func connect(_ origin: String?) throws -> URLSessionWebSocketTask {
+            var request = URLRequest(url: try XCTUnwrap(URL(string: "ws://127.0.0.1:\(port)")))
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.timeoutInterval = 3
+            let task = URLSession.shared.webSocketTask(with: request)
+            task.resume()
+            return task
+        }
+        func receive(_ task: URLSessionWebSocketTask) async throws -> NSDictionary {
+            guard case .string(let text) = try await task.receive() else { throw Failure.invalid }
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary)
+        }
+        // Web ページや、ほかの拡張からの接続は受け付けない
+        for origin in ["https://example.com", "https://safari-web-extension.example.com", "chrome-extension://other", nil] {
+            let stranger = try connect(origin)
+            do {
+                _ = try await stranger.receive()
+                XCTFail("Accepted \(origin ?? "no origin")")
+            } catch {}
+        }
+        XCTAssertEqual(pages.status, .waiting)
+
+        let companion = "chrome-extension://fgacdjnoljjfikkadhogeofgjoglooma"
+        let work = try connect(companion)
+        try await work.send(.string(#"{"jsonrpc":"2.0","id":1,"method":"whoami","params":{}}"#))
+        var answer = try await receive(work)
+        XCTAssertEqual(answer, ["jsonrpc": "2.0", "id": 1, "result": NSDictionary()])
+        try await work.send(.string(#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#))
+        answer = try await receive(work)
+        XCTAssertEqual(answer, ["jsonrpc": "2.0", "id": "p", "result": ["message": "pong"]])
+        try await work.send(.string(#"{"jsonrpc":"2.0","id":2,"method":"other"}"#))
+        answer = try await receive(work)
+        XCTAssertEqual((answer["error"] as? NSDictionary)?["code"] as? Int, -32601)
+        XCTAssertEqual(pages.status, .connected)
+
+        /// Answers the next request with `body`, and returns the request.
+        func reply(_ task: URLSessionWebSocketTask, _ body: String) async throws -> NSDictionary {
+            let request = try await receive(task)
+            let id = try XCTUnwrap(request["id"] as? String)
+            try await task.send(.string(#"{"jsonrpc":"2.0","id":"\#(id)",\#(body)}"#))
+            return request
+        }
+        async let first = pages.readPage(in: "com.google.Chrome")
+        let request = try await reply(work, ##""result":{"content":"# 題名\n本文","tabId":1}"##)
+        let content = try await first
+        XCTAssertEqual(content, "# 題名\n本文")
+        XCTAssertEqual(request["method"] as? String, "getTab")
+        XCTAssertEqual(request["params"] as? NSDictionary, ["fields": ["content"], "format": "markdown"])
+        for (body, message) in [
+            (##""error":{"code":1,"message":"Cannot access a chrome:// URL"}"##, "Cannot access a chrome:// URL"),
+            (##""result":{"content":" "}"##, "This page has no text to read."),
+        ] {
+            async let failed: Void = expect(message, pages)
+            _ = try await reply(work, body)
+            await failed
+        }
+        await expect("The browser took too long to read the page.", pages)
+        _ = try await receive(work)
+
+        // プロファイルごとに接続が分かれる。最後に使ったものを選ぶ
+        let home = try connect(companion)
+        try await home.send(.string(#"{"jsonrpc":"2.0","id":1,"method":"whoami"}"#))
+        _ = try await receive(home)
+        await expect("Switch tabs once in the browser you want to read.", pages)
+        try await home.send(.string(#"{"jsonrpc":"2.0","method":"browserDidFocus"}"#))
+        try await home.send(.string(#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#))
+        _ = try await receive(home)
+        async let second = pages.readPage(in: nil)
+        _ = try await reply(home, ##""result":{"content":"home"}"##)
+        let chosen = try await second
+        XCTAssertEqual(chosen, "home")
+        // 前面のブラウザだけを読み、つながっていなければ、ほかのブラウザで代用しない
+        await expect(
+            "Raycast Companion isn’t connected in Safari. Install it, or switch tabs there once.", pages, in: "com.apple.Safari")
+        let safari = try connect("safari-web-extension://c1e76140-361d-4038-8c04-db585beb2df0")
+        try await safari.send(.string(#"{"jsonrpc":"2.0","id":1,"method":"whoami"}"#))
+        _ = try await receive(safari)
+        async let third = pages.readPage(in: "com.apple.Safari")
+        _ = try await reply(safari, ##""result":{"content":"safari"}"##)
+        async let fourth = pages.readPage(in: "com.google.Chrome")
+        _ = try await reply(home, ##""result":{"content":"chrome"}"##)
+        let both = try await [third, fourth]
+        XCTAssertEqual(both, ["safari", "chrome"])
+        // 読み取り中に切れたら、時間切れを待たずに知らせる
+        async let lost: Void = expect("The browser disconnected.", pages)
+        _ = try await receive(home)
+        home.cancel(with: .goingAway, reason: nil)
+        await lost
+
+        // 最後に使ったプロファイルがつなぎ直しても、別のプロファイルを代わりに読まない
+        try await work.send(.string(#"{"jsonrpc":"2.0","method":"browserDidFocus"}"#))
+        try await work.send(.string(#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#))
+        _ = try await receive(work)
+        let newest = try connect(companion)
+        try await newest.send(.string(#"{"jsonrpc":"2.0","method":"browserDidFocus"}"#))
+        try await newest.send(.string(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#))
+        _ = try await receive(newest)
+        async let gone: Void = expect("The browser disconnected.", pages, in: "com.google.Chrome")
+        _ = try await receive(newest)
+        newest.cancel(with: .goingAway, reason: nil)
+        await gone
+        let back = try connect(companion)
+        try await back.send(.string(#"{"jsonrpc":"2.0","id":1,"method":"whoami"}"#))
+        _ = try await receive(back)
+        for app in ["com.google.Chrome", nil] {
+            await expect("Switch tabs once in the browser you want to read.", pages, in: app)
+        }
+        // 接続の途中で止まった相手も、オフにしたら切る
+        let silent = NWConnection(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)), using: .tcp)
+        let closed = expectation(description: "closed")
+        silent.start(queue: .main)
+        silent.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in closed.fulfill() }
+        try await Task.sleep(for: .milliseconds(100))
+
+        let other = BrowserPages(on, port: port) { _ in }
+        try await until { other.status == .failed("Another app is using port \(port).") }
+        try pages.update(PagePreferences())
+        XCTAssertEqual(pages.status, .off)
+        await fulfillment(of: [closed], timeout: 2)
+        do {
+            _ = try await work.receive()
+            XCTFail("Still connected")
+        } catch {}
+        other.retry()
+        try await until { other.port == port }
+        try other.update(PagePreferences())
+        let unreadable = BrowserPages(nil, issue: "Unreadable") { _ in XCTFail("Overwrote a file that could not be read") }
+        XCTAssertThrowsError(try unreadable.update(on)) { XCTAssertEqual($0 as? Failure, .message("Unreadable")) }
+        XCTAssertEqual(unreadable.status, .off)
+    }
+
+    func testRaycastImport() throws {
+        func hotkey(_ code: Int, _ modifiers: String...) -> String {
+            let names = modifiers.map { #"{"modifier":"\#($0)"}"# }.joined(separator: ",")
+            return #"{"kind":{"type":"SingleStep","shortcut":{"modifiers":[\#(names)],"key":{"type":"LayoutIndependent","code":\#(code)}}}}"#
+        }
+        func command(_ id: String, _ hotkey: String, enabled: Bool = true) -> String {
+            #"{"id":"\#(id)","enabled":\#(enabled),"macosHotkey":\#(hotkey)}"#
+        }
+        let window = "c:r:window-management::-::"
+        let commands = [
+            command(window + "leftHalf", hotkey(kVK_LeftArrow, "Ctrl", "Alt")),
+            command(window + "firstTwoThird", hotkey(kVK_ANSI_E, "Ctrl", "Alt")),
+            command(window + "makeLarger", hotkey(kVK_ANSI_Equal, "Ctrl", "Alt")),
+            command(window + "center", hotkey(kVK_ANSI_C, "Ctrl"), enabled: false),
+            command(window + "restore", #"{"kind":{"type":"DoubleTap","modifier":{"modifier":"Shift"}}}"#),
+            command("c:r:applications::*::application::=::/Applications/Editor.app", hotkey(kVK_ANSI_8, "Shift", "Meta")),
+            command("c:r:clipboard-history::-::history", hotkey(kVK_ANSI_C, "Alt", "Meta")),
+            #"{"unknown":1}"#,
+        ].joined(separator: ",")
+        let space = #"{"kind":{"type":"SingleStep","shortcut":{"modifiers":[{"modifier":"Alt"}],"key":{"type":"LayoutDependent","keyType":{"type":"Character","equivalent":" "}}}}}"#
+        let json = #"""
+            {"snippets":{"snippets":[{"title":"Mail","text":"a@example.com","keyword":";mail"},{"title":"broken"},{"title":"Plain","text":"x"}]},
+            "quicklinks":{"schemaVersion":1,"quicklinks":[
+            {"id":"AB-1","name":"GitHub","link":"https://github.com/{argument}","openWith":"/Applications/Editor.app"},
+            {"id":"broken"},{"id":"ab-2","name":"Docs","link":"https://docs.example"}]},
+            "settings":{"general":{"globalHotkey":\#(space),"enforcedInputSourceId":"com.apple.keylayout.ABC"},"commands":[{"id":"c:r:quicklinks::*::quicklink::=::ab-1","enabled":true,"alias":"gh"},\#(commands)],
+            "internalExtensions":[{"id":"e:r:snippets","enabled":true,"meta":{"autoExpansionEnabled":true,"disabledApplications":[]}},
+            {"id":"e:r:clipboard-history","enabled":true,"meta":{"disabledApplications":[{"os":"macos","raycastAppId":"/Applications/Secret.app"},{"os":"windows","raycastAppId":"x"}]}}]}}
+            """#
+        func gzip(_ text: String) throws -> Data {
+            let body = Data(text.utf8)
+            let header = Data([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0x13])
+            return header + (try (body as NSData).compressed(using: .zlib) as Data) + Data(count: 8)
+        }
+        func file(_ header: String, _ payload: Data) throws -> Data {
+            let header = try gzip(header)
+            return Data("RAYCFG3\n".utf8) + withUnsafeBytes(of: UInt32(header.count).littleEndian) { Data($0) } + header + payload
+        }
+        let iv = Data((0..<16).map { UInt8($0) })
+        let salt = Data((16..<32).map { UInt8($0) })
+        func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+        // Python’s hashlib.scrypt gave this key for the password and salt, so opening the file also checks ours.
+        let key = SymmetricKey(data: try XCTUnwrap(Data(base64Encoded: "OAUCypKoJevqXxAJb40P7vE5CdkprO4VtZ8TRs2BraA=")))
+        let box = try AES.GCM.seal(try gzip(json), using: key, nonce: AES.GCM.Nonce(data: iv))
+        let data = try file(
+            #"{"schemaVersion":3,"encryption":{"iv":"\#(hex(iv))","salt":"\#(hex(salt))"}}"#, box.ciphertext + box.tag)
+
+        let locked = try RayconfigFile(data)
+        XCTAssertTrue(locked.encrypted)
+        let export = try locked.open(password: "secret pass")
+        XCTAssertEqual(export.snippets.map(\.name), ["Mail", "Plain"])
+        XCTAssertEqual(export.snippets.map(\.keyword), [";mail", nil])
+        XCTAssertEqual(
+            export.quicklinks,
+            [
+                .init(name: "GitHub", link: "https://github.com/{argument}", alias: "gh", opensWith: true),
+                .init(name: "Docs", link: "https://docs.example", alias: nil, opensWith: false),
+            ])
+        typealias Key = RaycastExport.Key
+        XCTAssertEqual(
+            export.shortcuts,
+            [
+                "window.left": Key(key: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey)),
+                "window.firstTwoThirds": Key(key: UInt32(kVK_ANSI_E), modifiers: UInt32(controlKey | optionKey)),
+                "/Applications/Editor.app": Key(key: UInt32(kVK_ANSI_8), modifiers: UInt32(shiftKey | cmdKey)),
+                "clipboard.history": Key(key: UInt32(kVK_ANSI_C), modifiers: UInt32(optionKey | cmdKey)),
+                "palette.open": Key(key: UInt32(kVK_Space), modifiers: UInt32(optionKey)),
+            ])
+        XCTAssertTrue(export.expandsSnippets)
+        XCTAssertEqual(export.inputSource, "com.apple.keylayout.ABC")
+        XCTAssertEqual(export.historyExclusions, ["/Applications/Secret.app"])
+
+        let plain = try RayconfigFile(try file(#"{"schemaVersion":3}"#, try gzip(#"{"quicklinks":{"quicklinks":1}}"#)))
+        XCTAssertFalse(plain.encrypted)
+        XCTAssertEqual(try plain.open(password: ""), RaycastExport())
+        for size in [11, 40] { XCTAssertThrowsError(try RayconfigFile(data.prefix(size)), "\(size)") }
+        XCTAssertThrowsError(try RayconfigFile(data.dropLast(box.ciphertext.count + 8)).open(password: "secret pass"))
+        XCTAssertThrowsError(try RayconfigFile(Data("RAYCFG3\n".utf8) + Data(repeating: 0xFF, count: 40)))
+        XCTAssertThrowsError(try RayconfigFile(Data(repeating: 1, count: 64)))
+    }
+
+    @MainActor func testKeywordExpansion() {
+        var gate = ExpansionGate<String>([";addr", "!"])
+        typealias Decision = ExpansionGate<String>.Decision
+        func send(_ text: String, key: Int = kVK_ANSI_A, kind: KeyInput.Kind = .down,
+                  _ held: ModifierKeys = [], repeating: Bool = false) -> Decision {
+            gate.handle(KeyInput(kind: kind, key: key, modifiers: held, repeating: repeating, time: 0),
+                        text: text, event: kind == .up ? text + "↑" : text)
+        }
+        func type(_ text: String) -> Decision { text.map { send(String($0)) }.last! }
+        func matches(_ text: String) -> Bool {
+            defer { _ = gate.end() }
+            return type(text) == .match(";addr")
+        }
+        XCTAssertTrue(matches(";addr"))
+        XCTAssertTrue(matches("foo ;addr"))
+        XCTAssertTrue(matches("foo\r;addr"))
+        for text in ["foo;addr", ";ADDR", "住;addr"] { XCTAssertFalse(matches(text), text) }
+        // Delete は 1 文字だけ戻す。長すぎる語から戻っても正しく数える
+        _ = type(";adx")
+        XCTAssertEqual(send("\u{7f}", key: kVK_Delete), .pass)
+        XCTAssertTrue(matches("dr"))
+        _ = type(";addxxxxxx")
+        for _ in 0..<6 { _ = send("\u{7f}", key: kVK_Delete) }
+        XCTAssertTrue(matches("r"))
+        // カーソルが動きうる操作では記録を空にする
+        let resets: [() -> Decision] = [
+            { send("", kind: .pointer) }, { send("\u{F702}", key: kVK_LeftArrow) }, { send("\u{1b}", key: kVK_Escape) },
+            { send("a", .leftCommand) }, { send("\u{1}", .leftControl) },
+            { send("\u{7f}", key: kVK_Delete, .leftOption) }, { send("\u{F728}", key: kVK_ForwardDelete) },
+        ]
+        for (index, reset) in resets.enumerated() {
+            _ = type(";ad")
+            XCTAssertEqual(reset(), .pass)
+            XCTAssertFalse(matches("dr"), "\(index)")
+        }
+
+        // 中止なら最後のキーも含めて流す
+        XCTAssertEqual(send("!", key: kVK_ANSI_1), .match("!"))
+        XCTAssertEqual(send("!", key: kVK_ANSI_1, kind: .up), .hold)
+        XCTAssertEqual(send("b"), .hold)
+        XCTAssertEqual(gate.end(), ["!", "!↑", "b"])
+        XCTAssertFalse(gate.commit())
+        // 確定後は最後のキーを流さない。押し続けたリピートも、保留中の二つ目のキーワードの展開もない
+        XCTAssertEqual(send("!", key: kVK_ANSI_1), .match("!"))
+        XCTAssertEqual(send("!", key: kVK_ANSI_1, repeating: true), .drop)
+        XCTAssertTrue(gate.commit())
+        XCTAssertEqual(send("!", key: kVK_ANSI_1, repeating: true), .drop)
+        XCTAssertEqual(send("!", key: kVK_ANSI_1, kind: .up), .drop)
+        XCTAssertEqual(type(" ;addr"), .hold)
+        XCTAssertEqual(gate.end().joined(), " ;addr")
+        // 前面が変わって捨てたときも、押し続けたキーのリピートは保留の後まで捨てる
+        XCTAssertEqual(send("!", key: kVK_ANSI_1), .match("!"))
+        XCTAssertTrue(gate.commit())
+        XCTAssertEqual(gate.end(), [])
+        XCTAssertTrue(gate.swallowing)
+        XCTAssertEqual(send("!", key: kVK_ANSI_1, repeating: true), .drop)
+        XCTAssertEqual(send("!", key: kVK_ANSI_1, kind: .up), .drop)
+        XCTAssertFalse(gate.swallowing)
+        // 一致は 1 文字ずつ打った押下だけ。リピート、まとめて届いた文字、⌘ 付きの出力では展開しない
+        _ = type(" ;add")
+        XCTAssertEqual(send("r", repeating: true), .pass)
+        _ = type(" ;ad")
+        XCTAssertEqual(send("dr"), .pass)
+        _ = type(" ;add")
+        XCTAssertEqual(send("r", .leftCommand), .pass)
+        XCTAssertFalse(gate.holding)
+        // 保留中の修飾キーは通し、クリックと ⌘ は保留を終わらせる
+        for interrupt in [{ send("", kind: .pointer) }, { send("\t", key: kVK_Tab, .leftCommand) }] {
+            XCTAssertEqual(type(" !"), .match("!"))
+            XCTAssertEqual(send("", key: kVK_Shift, kind: .modifier, .leftShift), .pass)
+            XCTAssertEqual(interrupt(), .release)
+            _ = gate.end()
+            XCTAssertFalse(gate.holding)
+        }
+
+        // 変換後のキーは、修飾キーを含めて配列が打つ文字で判定する
+        let us = (TISCreateInputSourceList(
+            [kTISPropertyInputSourceID: "com.apple.keylayout.US"] as CFDictionary, true
+        )?.takeRetainedValue() as? [TISInputSource])?.first
+        let strokes = [KeyStroke(kVK_ANSI_Grave, shiftKey), KeyStroke(kVK_ANSI_A, shiftKey), KeyStroke(kVK_ANSI_A)]
+        XCTAssertEqual(strokes.map { us.flatMap(KeyLayout.init)?.text($0) }, ["~", "A", "a"])
+
+        func allowed(_ front: String?, key: Bool = false, ascii: Bool = true) -> Bool {
+            Expander.allowed(front: front, own: "own", hasKeyWindow: key, ascii: ascii, excluded: ["secret"])
+        }
+        XCTAssertTrue(allowed("app"))
+        XCTAssertFalse(allowed("app", key: true))  // パレットは前面のアプリを変えない
+        XCTAssertFalse(allowed("app", ascii: false))
+        for front in ["own", "secret", nil] { XCTAssertFalse(allowed(front)) }
+    }
+
+    func testLayerChordsAndReleaseOrder() {
+        var window = TimeoutWindow()
+        XCTAssertEqual([0, 7, 11, 12].map { window.shouldRetry(at: $0) }, [true, true, true, false])
+        var state = LayerState(bindings: [kVK_ANSI_T: "ocr"], tap: "open")
+        func press(_ key: Int, _ down: Bool = true, _ time: UInt64 = 0) -> LayerState.Effect {
+            state.handle(key, down: down, repeating: false, time: time)
+        }
+        XCTAssertEqual(press(kVK_F18), .consume)
+        XCTAssertEqual(press(kVK_F18, false, 100_000_000), .invoke("open"))
+        XCTAssertEqual(press(kVK_F18), .consume)
+        XCTAssertEqual(press(kVK_ANSI_T), .invoke("ocr"))
+        XCTAssertEqual(press(kVK_F18, false), .consume)
+        XCTAssertEqual(press(kVK_ANSI_T, false), .consume)
+        XCTAssertEqual(press(kVK_ANSI_T), .pass)
+        XCTAssertEqual(press(kVK_F18), .consume)
+        XCTAssertEqual(press(kVK_ANSI_A), .pass)
+        XCTAssertEqual(press(kVK_F18, false), .consume)
+        XCTAssertEqual(press(kVK_F18), .consume)
+        XCTAssertEqual(press(kVK_F18, false, 300_000_000), .consume)
+        let eisu = KeyStroke(kVK_JIS_Eisu), up = KeyStroke(kVK_UpArrow), tilde = KeyStroke(kVK_ANSI_Grave, shiftKey)
+        var pipe = KeyPipeline(layer: LayerState(bindings: [kVK_ANSI_T: "ocr"], tap: "open"),
+                               rules: RemapRule.defaults, recording: false)
+        func send(_ kind: KeyInput.Kind, _ key: Int = 0, _ held: ModifierKeys = [],
+                  repeating: Bool = false, ms: UInt64 = 0) -> KeyEffect {
+            pipe.handle(KeyInput(kind: kind, key: key, modifiers: held, repeating: repeating, time: ms * 1_000_000))
+        }
+        func tapCommand(release: UInt64 = 499, _ between: () -> Void = {}) -> KeyEffect {
+            XCTAssertEqual(send(.modifier, kVK_Command, .leftCommand), .pass)
+            between()
+            return send(.modifier, kVK_Command, ms: release)
+        }
+        // 単押し
+        XCTAssertEqual(tapCommand(), .append(eisu))
+        XCTAssertEqual(tapCommand(release: 500), .pass)
+        XCTAssertEqual(tapCommand { _ = send(.down, kVK_ANSI_C, .leftCommand) }, .pass)
+        XCTAssertEqual(tapCommand { _ = send(.pointer, 0, .leftCommand) }, .pass)
+        XCTAssertEqual(tapCommand { _ = send(.modifier, kVK_Shift, [.leftCommand, .leftShift])
+                                    _ = send(.modifier, kVK_Shift, .leftCommand) }, .pass)
+        XCTAssertEqual(tapCommand { _ = send(.up, kVK_ANSI_A, .leftCommand) }, .append(eisu))
+        // 組み合わせ、リピート、離す順序
+        XCTAssertEqual(send(.down, kVK_ANSI_P, .rightControl), .replace(up))
+        XCTAssertEqual(send(.down, kVK_ANSI_P, [], repeating: true), .replace(up))
+        XCTAssertEqual(send(.up, kVK_ANSI_P), .replace(up))
+        XCTAssertEqual(send(.up, kVK_ANSI_P), .pass)
+        XCTAssertEqual(send(.down, kVK_ANSI_P, [.leftControl, .leftShift]), .pass)
+        XCTAssertEqual(send(.down, kVK_ANSI_P, .leftControl, repeating: true), .pass)
+        XCTAssertEqual(send(.down, kVK_Escape, .rightCommand), .pass)
+        XCTAssertEqual(send(.down, kVK_Escape, ModifierKeys(.maskCommand)), .replace(tilde))
+        XCTAssertEqual(send(.down, kVK_Escape), .pass)
+        XCTAssertEqual(pipe.takeStale(), [tilde])
+        XCTAssertEqual(pipe.takeStale(), [])
+        XCTAssertEqual(send(.down, kVK_Escape, .leftCommand), .replace(tilde))
+        XCTAssertEqual(pipe.reset(), [tilde])
+        XCTAssertEqual(pipe.reset(), [])
+        XCTAssertFalse(pipe.draining)
+        // F18 が先
+        XCTAssertEqual(send(.down, kVK_ANSI_P, .leftControl), .replace(up))
+        XCTAssertEqual(send(.down, kVK_F18), .consume)
+        XCTAssertEqual(pipe.releaseRemaps(), [up])
+        XCTAssertEqual(pipe.layer?.holding, true)
+        XCTAssertEqual(send(.up, kVK_ANSI_P), .consume)
+        XCTAssertEqual(send(.down, kVK_ANSI_P, .leftControl), .pass)
+        XCTAssertEqual(tapCommand(), .pass)
+        XCTAssertEqual(tapCommand { _ = send(.up, kVK_F18) }, .pass)
+        // 記録
+        XCTAssertEqual(send(.down, kVK_ANSI_P, .leftControl), .replace(up))
+        pipe.recording = true
+        XCTAssertEqual(pipe.takeStale(), [up])
+        XCTAssertEqual(send(.down, kVK_ANSI_P, .leftControl, repeating: true), .consume)
+        XCTAssertEqual(send(.up, kVK_ANSI_P), .consume)
+        XCTAssertEqual(tapCommand(release: 2_000), .recorded(.tap(kVK_Command)))
+        XCTAssertEqual(send(.down, kVK_Escape, .leftCommand), .recorded(.stroke(KeyStroke(kVK_Escape, cmdKey))))
+        pipe.recording = false
+        XCTAssertEqual(send(.down, kVK_Escape, .leftCommand, repeating: true), .consume)
+        XCTAssertTrue(pipe.draining)
+        XCTAssertEqual(send(.up, kVK_Escape), .consume)
+        XCTAssertFalse(pipe.draining)
+        pipe.recording = true
+        XCTAssertEqual(send(.down, kVK_Escape), .recorded(.cancel))
+        // 重複
+        func rule(_ side: RemapRule.Side) -> RemapRule { RemapRule(.chord(KeyStroke(kVK_ANSI_J, controlKey), side), up) }
+        XCTAssertTrue(rule(.either).overlaps(rule(.left)))
+        XCTAssertFalse(rule(.left).overlaps(rule(.right)))
+    }
+
+    @MainActor func testBindingsRoundTrip() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = Store(directory: directory)
+        let app = Descriptor("app.open", "Editor", "app", input: .app)
+        let editor = Candidate(app, value: .app(URL(fileURLWithPath: "/Applications/Editor.app")))
+        let other = Candidate(app, value: .app(URL(fileURLWithPath: "/Applications/Other.app")))
+        let shortcut = Shortcut(key: UInt32(kVK_ANSI_C), modifiers: UInt32(optionKey), label: "⌥ C")
+        var search = SearchPreferences()
+        search.mode = .keyword
+        search.keywords["Google"] = "gg"
+        try store.save(search, as: "search")
+        XCTAssertFalse(try store.load("search", default: SearchPreferences()).startInEnglish)
+        let keys = HotKeys(
+            [editor.id: shortcut], available: [other],
+            save: { try store.save($0, as: "keys") }, send: { _ in })
+        XCTAssertEqual(keys.missingApplications, [editor.id])
+        XCTAssertThrowsError(try keys.change(other.id, shortcut))
+        XCTAssertThrowsError(try keys.replaceBindings([:]) { throw Failure.invalid })
+        XCTAssertEqual(keys.savedLabel(editor.id), shortcut.label)
+        let file = directory.appending(path: "keys.json")
+        for original in [Data("{".utf8), Data(#"{"version":2,"value":{}}"#.utf8)] {
+            try original.write(to: file)
+            XCTAssertThrowsError(try store.load("keys", default: HotKeys.Bindings()))
+            XCTAssertThrowsError(try keys.change(editor.id, nil))
+            XCTAssertTrue(keys.hasBinding(editor.id))
+            XCTAssertEqual(try Data(contentsOf: file), original)
+        }
+        try FileManager.default.removeItem(at: file)
+        try keys.change(editor.id, nil)
+        XCTAssertTrue(keys.missingApplications.isEmpty)
+        let all = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        let free = Shortcut(key: UInt32(kVK_F19), modifiers: all, label: "F19")
+        let commands = ["one", "two", "three"].map { Candidate(Descriptor($0, $0, "")) }
+        var saves = 0
+        var failing = true
+        let bulk = HotKeys(["one": shortcut], available: commands, save: { _ in
+            if failing { throw Failure.invalid }
+            saves += 1
+        }, send: { _ in })
+        let preset = ["one": free, "two": free, "three": shortcut]
+        XCTAssertThrowsError(try bulk.assign(preset))
+        XCTAssertFalse(bulk.hasBinding("two"))
+        failing = false
+        let result = try bulk.assign(preset)
+        XCTAssertEqual(result.added, 1)
+        XCTAssertEqual(result.skipped.map { $0.prefix(while: { $0 != ":" }) }, ["one", "three"])
+        XCTAssertEqual(bulk.savedLabel("one"), shortcut.label)
+        XCTAssertEqual(bulk.savedLabel("two"), free.label)
+        XCTAssertEqual(try bulk.assign(["two": free]).skipped, [])
+        XCTAssertEqual(saves, 1)
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.control, .option, .function, .numericPad],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "\u{F702}",
+            charactersIgnoringModifiers: "\u{F702}", isARepeat: false, keyCode: UInt16(kVK_LeftArrow)))
+        XCTAssertEqual(try Shortcut.read(event).label, "⌃⌥ ←")
+        let lock = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.control, .command], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: false,
+            keyCode: UInt16(kVK_ANSI_Q)))
+        XCTAssertThrowsError(try Shortcut.read(lock))
+        let remapFile = directory.appending(path: "remaps.json")
+        let remapper = Remapper(RemapPreferences(), monitor: KeyMonitor(),
+                                save: { try store.save($0, as: "remaps") })
+        let right = RemapRule(.chord(KeyStroke(kVK_ANSI_Grave, shiftKey), .right), KeyStroke(kVK_End))
+        try remapper.put(right)
+        XCTAssertEqual(try store.load("remaps", default: RemapPreferences()), remapper.preferences)
+        XCTAssertEqual(remapper.preferences.rules.count, 6)
+        for input in [RemapRule.Input.chord(KeyStroke(kVK_ANSI_P, controlKey), .left), .tap(kVK_Command),
+                      .chord(KeyStroke(kVK_F13), .either), .tap(kVK_ANSI_A)] {
+            XCTAssertThrowsError(try remapper.put(RemapRule(input, KeyStroke(kVK_End))))
+        }
+        try remapper.remove(right.id)
+        XCTAssertEqual(remapper.preferences.rules, RemapRule.defaults)
+        var broken = RemapPreferences()
+        broken.rules.append(RemapRule(.tap(kVK_Command), KeyStroke(kVK_End)))
+        try FileManager.default.removeItem(at: remapFile)
+        try store.save(broken, as: "remaps")
+        let invalid = try Data(contentsOf: remapFile)
+        XCTAssertThrowsError(try store.load("remaps", default: RemapPreferences()))
+        XCTAssertThrowsError(try remapper.put(right))
+        XCTAssertEqual(remapper.preferences.rules, RemapRule.defaults)
+        XCTAssertEqual(try Data(contentsOf: remapFile), invalid)
+        XCTAssertEqual(bulk.title(using: KeyStroke(kVK_F19, Int(all))), "two")
+        XCTAssertNil(bulk.title(using: KeyStroke(kVK_F19)))
+        let spare = Shortcut(key: UInt32(kVK_F20), modifiers: all, label: "F20")
+        try bulk.change("two", nil)
+        var stored = Set<String>()
+        var refusing = false
+        let toggled = HotKeys(
+            ["one": free, "palette.open": spare],
+            available: commands + [Candidate(Descriptor("palette.open", "Palette", ""))],
+            disabled: ["palette.open"], save: { _ in },
+            saveDisabled: { if refusing { throw Failure.invalid }; stored = $0 }, send: { _ in })
+        XCTAssertTrue(toggled.isEnabled("palette.open"))
+        XCTAssertNotNil(toggled.label("palette.open"))
+        refusing = true
+        XCTAssertThrowsError(try toggled.setEnabled(["one"], false))
+        XCTAssertTrue(toggled.isEnabled("one"))
+        XCTAssertNotNil(toggled.label("one"))
+        refusing = false
+        toggled.record("one")
+        try toggled.setEnabled(["one", "two", "palette.open"], false)
+        XCTAssertNil(toggled.recording)
+        XCTAssertEqual(stored, ["one", "two"])
+        XCTAssertNil(toggled.label("one"))
+        XCTAssertEqual(toggled.savedLabel("one"), free.label)
+        XCTAssertNotNil(toggled.target("one"))  // The menu bar still runs it.
+        XCTAssertThrowsError(try toggled.change("three", free))  // Its key stays reserved.
+        XCTAssertThrowsError(try toggled.change("two", spare))
+        toggled.record("two")
+        XCTAssertNil(toggled.recording)
+        XCTAssertEqual(try toggled.assign(["two": shortcut]).skipped, ["two: Turned off in Settings."])
+        // Another owner takes the key while the item is off.
+        try bulk.change("two", free)
+        try toggled.setEnabled(["one"], true)
+        XCTAssertTrue(toggled.isEnabled("one"))
+        XCTAssertNotNil(toggled.message(for: "one"))
+        XCTAssertTrue(toggled.hasConflict)
+        try toggled.setEnabled(["one"], false)
+        XCTAssertFalse(toggled.hasConflict)
+        try bulk.change("two", nil)
+        // Keys from another Mac are saved but stay silent.
+        try toggled.replaceBindings(["two": free, "palette.open": spare]) {}
+        XCTAssertNil(toggled.label("two"))
+        XCTAssertEqual(toggled.savedLabel("two"), free.label)
+        try toggled.setEnabled(["two"], true)
+        XCTAssertEqual(toggled.label("two"), free.label)
+        try toggled.setEnabled(["two"], false)
+        try toggled.change("two", nil)
+        XCTAssertFalse(toggled.hasBinding("two"))
+        let left = Candidate(Descriptor("window.left", "Left Half", "", aliases: ["snap"], group: "Window"))
+        let all4 = [editor, commands[0], left, Candidate(Descriptor("system.lock", "Lock Screen", "", group: "System"))]
+        let resize = Candidate(Descriptor("shortcut.run", "Resize", "", group: "Shortcuts"), id: "shortcut:A")
+        XCTAssertEqual(
+            (all4 + [resize]).map(ShortcutCategory.init), [.applications, .capeshift, .window, .system, .shortcuts])
+        // The key of a deleted shortcut stays reserved until the user removes it.
+        let gone = HotKeys(["shortcut:B": free], available: commands, save: { _ in }, send: { _ in })
+        XCTAssertEqual(gone.missingShortcuts, ["shortcut:B"])
+        XCTAssertTrue(gone.missingApplications.isEmpty)
+        XCTAssertThrowsError(try gone.change("one", free)) {
+            XCTAssertTrue($0.localizedDescription.contains("Unavailable Shortcut"))
+        }
+        try gone.change("shortcut:B", nil)
+        XCTAssertTrue(gone.missingShortcuts.isEmpty)
+        var filter = ShortcutFilter()
+        filter.query = " SNAP "
+        XCTAssertEqual(filter.items(all4) { _ in false }.map(\.id), ["window.left"])
+        filter = ShortcutFilter(category: .system)
+        XCTAssertEqual(filter.items(all4) { _ in false }.map(\.id), ["system.lock"])
+        filter = ShortcutFilter(assignedOnly: true)
+        XCTAssertEqual(filter.items(all4) { $0 == "one" }.map(\.id), ["one"])
+
+        let tile = Shortcut(key: UInt32(kVK_F17), modifiers: all, label: "F17")
+        let sleep = Shortcut(key: UInt32(kVK_F16), modifiers: all, label: "F16")
+        let split = HotKeys(
+            ["window.left": tile, "system.lock": sleep], available: all4, save: { _ in }, send: { _ in })
+        XCTAssertFalse(split.conflictsOnlyInWindows)
+        try split.setEnabled(split.targets.map(\.id).filter(split.isWindowCommand), false)
+        XCTAssertEqual(split.disabled, ["window.left"])
+        // Another owner takes the keys while the items are off.
+        let owner = HotKeys(["one": tile], available: commands, save: { _ in }, send: { _ in })
+        try split.setEnabled(["window.left"], true)
+        XCTAssertTrue(split.conflictsOnlyInWindows)
+        try split.setEnabled(["system.lock"], false)
+        try owner.change("two", sleep)
+        try split.setEnabled(["system.lock"], true)
+        XCTAssertTrue(split.hasConflict)
+        XCTAssertFalse(split.conflictsOnlyInWindows)
+    }
+
+    @MainActor func testVisiblePanelTakesShortcutsFirst() {
+        let shortcut = Shortcut(key: UInt32(kVK_ANSI_X), modifiers: UInt32(cmdKey | shiftKey), label: "⇧⌘ X")
+        var sent = [String]()
+        var taken = true
+        let keys = HotKeys(["one": shortcut], available: [], save: { _ in }, send: { sent.append($0) })
+        keys.intercept = { $0 == shortcut && taken }
+        keys.pressed("one")
+        XCTAssertEqual(sent, [])
+        taken = false
+        keys.pressed("one")
+        XCTAssertEqual(sent, ["one"])
+    }
+
+    @MainActor func testPanelPosition() throws {
+        // A quarter of the free height is above the panel, whatever the size of the display.
+        let laptop = CGRect(x: 0, y: 49, width: 1470, height: 874)
+        XCTAssertEqual(KeyPanel.frame(in: laptop), CGRect(x: 360, y: 349, width: 750, height: 475))
+        // A lower panel starts at the same height, because it replaces the palette.
+        XCTAssertEqual(KeyPanel.frame(in: laptop, height: 190).maxY, KeyPanel.frame(in: laptop).maxY)
+        let small = CGRect(x: 0, y: 0, width: 640, height: 400)
+        XCTAssertEqual(KeyPanel.frame(in: small), CGRect(x: 18, y: 18, width: 604, height: 364))
+        // A long reason from another app wraps instead of leaving the display.
+        func notice(_ text: String) -> CGSize { NSHostingView(rootView: Notice(text, symbol: "circle")).fittingSize }
+        let short = notice("失敗"), long = notice(String(repeating: "失敗", count: 100))
+        XCTAssertLessThan(short.width, 120)
+        XCTAssertLessThanOrEqual(long.width, 560)
+        XCTAssertGreaterThan(long.height, short.height * 2)
+
+        // A moved panel keeps its distance from the initial position, inside the display.
+        let home = KeyPanel.frame(in: laptop)
+        XCTAssertEqual(KeyPanel.frame(in: laptop, offset: CGVector(dx: 100, dy: -60)), home.offsetBy(dx: 100, dy: -60))
+        let far = CGVector(dx: 5_000, dy: -5_000)
+        XCTAssertEqual(KeyPanel.frame(in: laptop, offset: far).origin, CGPoint(x: 702, y: 67))
+        // Each direction snaps on its own.
+        XCTAssertEqual(PanelPosition.offset(of: home.offsetBy(dx: 9, dy: 40), from: home), CGVector(dx: 0, dy: 40))
+
+        let suite = "CapeshiftTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        PanelPosition.save(CGVector(dx: 1, dy: 2), for: "one", in: defaults)
+        PanelPosition.save(CGVector(dx: 3, dy: 4), for: "two", in: defaults)
+        PanelPosition.save(.zero, for: "one", in: defaults)
+        XCTAssertEqual(PanelPosition.saved(for: "one", in: defaults), .zero)
+        XCTAssertEqual(PanelPosition.saved(for: "two", in: defaults), CGVector(dx: 3, dy: 4))
+    }
+
+    @MainActor func testPreviewKeepsPlace() throws {
+        // 日本語は表示のときにフォントが置き換わる。それを変更とみなして先頭へ戻さない
+        let text = String(repeating: "日本語の長い履歴\n", count: 200)
+        let host = NSHostingView(rootView: TextPreview(text: text))
+        host.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> NSTextView? { view as? NSTextView ?? view.subviews.lazy.compactMap(find).first }
+        let view = try XCTUnwrap(find(host))
+        view.layoutManager?.ensureLayout(for: try XCTUnwrap(view.textContainer))
+        view.scroll(CGPoint(x: 0, y: 500))
+        let place = view.visibleRect.minY
+        XCTAssertGreaterThan(place, 100)
+        host.rootView = TextPreview(text: text)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.visibleRect.minY, place)
+        host.rootView = TextPreview(text: text + "別")
+        host.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(view.visibleRect.minY, 100)
+    }
+
+    @MainActor func testPanelReturnsFocus() throws {
+        let settings = SettingsPanel(
+            contentRect: CGRect(x: 0, y: 0, width: 80, height: 40), styleMask: [.titled, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        settings.isReleasedWhenClosed = false
+        settings.alphaValue = 0
+        defer { settings.close() }
+        let panel = try XCTUnwrap(KeyPanel.make(on: 0))
+        panel.alphaValue = 0
+
+        // AppKit picks the next key window while the panel closes.
+        var offered = [Bool]()
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: panel, queue: nil
+        ) { _ in MainActor.assumeIsolated { offered.append(settings.canBecomeKey) } }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        // Settings open behind another app must not take the keyboard from it.
+        settings.orderFrontRegardless()
+        panel.present(EmptyView())
+        panel.orderOut(nil)
+        XCTAssertEqual(offered, [false])
+
+        // Settings that were in use get it back.
+        settings.makeKeyAndOrderFront(nil)
+        panel.present(EmptyView())
+        panel.orderOut(nil)
+        XCTAssertEqual(offered, [false, true])
+    }
+
+    @MainActor func testSettingsPages() {
+        XCTAssertEqual(Set(SettingsPage.main + SettingsPage.features), Set(SettingsPage.allCases))
+        XCTAssertEqual(
+            SettingsPage.matches("magnet"), [SettingsMatch(page: .windows, setting: "Assign Magnet Shortcuts")])
+        XCTAssertTrue(SettingsPage.matches("  ").isEmpty)
+        XCTAssertEqual(
+            SettingsPage.matches("summarize").map(\.page), [.assistant])
+        XCTAssertEqual(SettingsPage.matches("read pages").map(\.page), [.assistant])
+        XCTAssertEqual(
+            SettingsPage.matches("connection"), [SettingsMatch(page: .assistant, setting: "Check Connection")])
+        XCTAssertEqual(SettingsPage.matches("privacy"), [SettingsMatch(page: .general, setting: nil)])
+    }
+
+    @MainActor func testSettingsSync() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = root.appending(path: "Capeshift")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = SyncProfile.Key(key: 22, modifiers: UInt32(controlKey))
+        XCTAssertEqual(try Shortcut.synced(key: key.key, modifiers: key.modifiers).label, "⌃ 6")
+        XCTAssertThrowsError(try Shortcut.synced(key: 22, modifiers: 0))
+        XCTAssertEqual(try Shortcut.synced(key: UInt32(kVK_LeftArrow), modifiers: UInt32(cmdKey)).menuKey?.key, "\u{F702}")
+        func profile(_ engine: String) -> SyncProfile {
+            SyncProfile(search: .init(mode: "always", engine: engine, keywords: [:], startInEnglish: false),
+                        shortcuts: [:])
+        }
+        var a = profile("google")
+        a.shortcuts?["app:com.example.Editor"] = key
+        var b = profile("youtube")
+        var editorPath: String? = "/Applications/Editor.app"
+        let first = SettingsSync(store: Store(directory: root.appending(path: "A")),
+            read: { a.only($0) }, validate: { _ in }, route: { _ in editorPath }, label: { _ in "⌃ 6" },
+            occupied: { false }, apply: { value, commit in try commit { _ in }; a = value })
+        let store = Store(directory: root.appending(path: "B"))
+        func makeSecond() -> SettingsSync {
+            let sync = SettingsSync(store: store, read: { b.only($0) }, validate: { _ in },
+                route: { _ in nil }, label: { _ in "⌃ 6" }, occupied: { false },
+                apply: { value, commit in try commit { _ in }; b.search = value.search })
+            sync.automaticCheckDelay = .seconds(3600)
+            return sync
+        }
+        // Folder notifications would otherwise start checks between the steps below.
+        first.automaticCheckDelay = .seconds(3600)
+        var second = makeSecond()
+        func waitForSync(_ sync: SettingsSync, success: Bool = true) async throws {
+            for _ in 0..<500 where sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(sync.busy)
+            if success { XCTAssertNil(sync.problem, sync.problem ?? "") } else { XCTAssertNotNil(sync.problem) }
+        }
+        first.start()
+        second.start()
+        let empty = root.appending(path: "Empty")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
+        second.connect(empty)
+        try await waitForSync(second)
+        XCTAssertNotNil(second.waiting)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: empty.path).isEmpty)
+        second.cancelReview()
+        first.create(at: folder, preview: a)
+        try await waitForSync(first)
+        second.connect(folder)
+        try await waitForSync(second)
+        XCTAssertEqual(b.search?.engine, "youtube")
+        XCTAssertNotNil(second.decision)
+        second.setEditing(true)
+        XCTAssertNil(second.decision)
+        second.setEditing(false)
+        // A choice based on outdated settings must ask again instead of closing the dialog.
+        b.search = profile("bing").search
+        second.choose(try XCTUnwrap(second.decision?.choices.first))
+        try await waitForSync(second, success: false)
+        XCTAssertEqual(second.decision?.local, b)
+        XCTAssertFalse(second.connected)
+        second.choose(try XCTUnwrap(second.decision?.choices.first))
+        try await waitForSync(second)
+        XCTAssertEqual(b.search, a.search)
+        XCTAssertEqual(second.reservedBy(key), "app:com.example.Editor")
+        b.search = profile("duckduckgo").search
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.search, b.search)
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        a.search = profile("google").search
+        b.search = profile("youtube").search
+        first.check()
+        try await waitForSync(first)
+        second.check()
+        try await waitForSync(second)
+        second.postponeReview()
+        XCTAssertNotNil(second.review)
+        XCTAssertNil(second.decision)
+        second.settingsOpened()
+        XCTAssertNotNil(second.decision)
+        second.choose(nil)
+        try await waitForSync(second)
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.search, b.search)
+        let backup = try XCTUnwrap(second.backups.last)
+        b.search = profile("google").search
+        second.restore(backup, expecting: b)
+        try await waitForSync(second)
+        XCTAssertEqual(b.search, backup.profile.search)
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        let scan = try SyncFolder(url: folder).coordinated()
+        XCTAssertThrowsError(try SyncFolder(url: folder).create(scan.revisions[0]))
+        XCTAssertEqual(scan.revisions.count, 2)
+        let file = folder.appending(path: "devices/" + scan.revisions[0].writer + ".json")
+        let data = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        b.search = profile("duckduckgo").search
+        second.check()
+        try await waitForSync(second, success: false)
+        XCTAssertTrue(second.pending)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        try Data("{}".utf8).write(to: file)
+        XCTAssertThrowsError(try SyncFolder(url: folder).coordinated())
+        try data.write(to: file)
+        var clone = try store.load("sync-state", default: SyncState())
+        let original = clone.writer
+        clone.volume = "old"
+        clone.identifyVolume("new")
+        XCTAssertNotEqual(clone.writer, original)
+        XCTAssertEqual(clone.current?.revision.writer, clone.writer)
+        XCTAssertEqual(clone.current?.revision.clock[original], clone.current?.observed[original])
+        second = makeSecond()
+        second.start()
+        XCTAssertTrue(second.pending)
+        second.check()
+        try await waitForSync(second)
+        XCTAssertFalse(second.pending)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.search?.engine, "duckduckgo")
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        editorPath = "/Applications/Renamed.app"
+        a.shortcuts?.removeAll()
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        editorPath = nil
+        a.shortcuts?.removeAll()
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(first.reservedBy(key), "app:com.example.Editor")
+        editorPath = "/Applications/Renamed.app"
+        a.shortcuts?["app:com.example.Editor"] = .init(key: 23, modifiers: UInt32(controlKey))
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        second.removeReservation("app:com.example.Editor")
+        try await waitForSync(second)
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.shortcuts, [:])
+        let updated = try SyncFolder(url: folder).coordinated()
+        XCTAssertThrowsError(try SyncFolder(url: folder).coordinated(scan.revisions[0], expecting: scan))
+        second.disconnect()
+        first.disconnect()
+        XCTAssertEqual(try SyncFolder(url: folder).coordinated(), updated)
+        try store.save("before", as: "search")
+
+        // A failed change restores every file. One interrupted in the first version leaves the newer files alone.
+        try store.save("before", as: "snippets")
+        XCTAssertThrowsError(try store.transaction(before: b) { store in
+            try store.save("after", as: "snippets")
+            throw Failure.invalid
+        })
+        try Data(#"{"files":{}}"#.utf8).write(to: root.appending(path: "B/sync-transaction.json"))
+        try store.recoverSync()
+        XCTAssertEqual(try store.load("search", default: "none"), "none")
+        XCTAssertEqual(try store.load("snippets", default: ""), "before")
+    }
+
+    @MainActor func testSyncSections() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func profile(_ engine: String) -> SyncProfile {
+            SyncProfile(search: .init(mode: "always", engine: engine, keywords: [:], startInEnglish: false),
+                        shortcuts: [:])
+        }
+        func settle(_ sync: SettingsSync) async throws {
+            for _ in 0..<500 where sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(sync.busy)
+            XCTAssertNil(sync.problem, sync.problem ?? "")
+        }
+        func check(_ macs: Mac...) async throws {
+            for mac in macs {
+                mac.sync.check()
+                try await settle(mac.sync)
+            }
+        }
+        func snippets(_ names: String...) throws -> SyncValue {
+            try SyncValue(["snippets": names.map { ["id": $0, "name": $0] }])
+        }
+        func start(_ name: String, _ value: SyncValue) -> Mac {
+            var start = profile("google")
+            start.features[.snippets] = value
+            return Mac(start, Store(directory: root.appending(path: name)))
+        }
+        let mine = try snippets("a"), theirs = try snippets("b", "c"), edited = try snippets("a", "d")
+        let one = start("One", mine), two = start("Two", theirs)
+        let shared = root.appending(path: "Sections")
+        func latest() throws -> SyncProfile {
+            let heads = try Revision.latest(SyncFolder(url: shared).coordinated().revisions)
+            XCTAssertEqual(heads.count, 1)
+            return heads[0].profile
+        }
+        one.sync.create(at: shared, preview: try one.sync.preview())
+        try await settle(one.sync)
+        two.sync.connect(shared)
+        try await settle(two.sync)
+        two.sync.choose(try XCTUnwrap(two.sync.decision?.choices.first))
+        try await settle(two.sync)
+        XCTAssertEqual(try latest().features, [:])
+        one.sync.select(.snippets, true)
+        try await check(one)
+        XCTAssertEqual(try latest().features[.snippets], mine)
+        // A Mac that doesn’t sync snippets keeps its own, and what the folder has.
+        try await check(two)
+        two.profile.search = profile("bing").search
+        try await check(two, one)
+        XCTAssertEqual(try latest().search?.engine, "bing")
+        XCTAssertEqual(try latest().features[.snippets], mine)
+        XCTAssertEqual(two.profile.features[.snippets], theirs)
+        // Turning them on replaces neither side without asking.
+        two.sync.select(.snippets, true)
+        try await check(two)
+        let review = try XCTUnwrap(two.sync.decision)
+        XCTAssertEqual(two.sync.differences(review.local, two.sync.incoming(review.choices[0])),
+                       ["Snippets   1 added, 2 removed (b, c)"])
+        XCTAssertEqual(two.profile.features[.snippets], theirs)
+        XCTAssertEqual(try latest().features[.snippets], mine)
+        two.sync.choose(review.choices[0])
+        try await settle(two.sync)
+        XCTAssertEqual(two.profile.features[.snippets], mine)
+        // Choosing a Mac that doesn’t sync snippets must not bring back the old ones it carries.
+        one.sync.select(.snippets, false)
+        one.profile.search = profile("youtube").search
+        two.profile.features[.snippets] = edited
+        try await check(one, two)
+        two.sync.choose(try XCTUnwrap(two.sync.decision?.choices.first))
+        try await settle(two.sync)
+        try await check(two, one)
+        XCTAssertEqual(two.profile.search?.engine, "youtube")
+        XCTAssertEqual(two.profile.features[.snippets], edited)
+        XCTAssertEqual(try latest().features[.snippets], edited)
+        XCTAssertEqual(one.profile.features[.snippets], mine)
+        // “Use This Mac” keeps what the other Mac changed in a section this one doesn’t sync.
+        one.profile.search = profile("google").search
+        two.profile.features[.snippets] = theirs
+        try await check(two, one)
+        XCTAssertNotNil(one.sync.decision)
+        one.sync.choose(nil)
+        try await settle(one.sync)
+        try await check(one)
+        XCTAssertEqual(try latest().search?.engine, "google")
+        XCTAssertEqual(try latest().features[.snippets], theirs)
+
+        // A folder from the first version works, and gets the new sections once a Mac selects them.
+        let old = root.appending(path: "Old"), writer = UUID().uuidString, group = UUID().uuidString
+        try FileManager.default.createDirectory(at: old.appending(path: "devices"), withIntermediateDirectories: true)
+        try Data(#"{"version":1,"group":"\#(group)"}"#.utf8).write(to: old.appending(path: "manifest.json"))
+        try Data("""
+            {"version":1,"group":"\(group)","writer":"\(writer)","clock":{"\(writer)":1},"shortcuts":{},
+            "search":{"mode":"always","engine":"bing","keywords":{},"startInEnglish":false}}
+            """.utf8).write(to: old.appending(path: "devices/\(writer).json"))
+        let three = start("Three", mine)
+        three.sync.connect(old)
+        try await settle(three.sync)
+        three.sync.choose(try XCTUnwrap(three.sync.decision?.choices.first))
+        try await settle(three.sync)
+        XCTAssertEqual(three.profile.search?.engine, "bing")
+        three.sync.select(.snippets, true)
+        try await check(three)
+        let upgraded = try SyncFolder(url: old).coordinated().revisions.first { $0.writer != writer }
+        XCTAssertEqual(upgraded?.version, 2)
+        XCTAssertEqual(upgraded?.profile.features[.snippets], mine)
+
+        // From here, five Macs share one folder. The first three sync snippets.
+        let team = root.appending(path: "Team"), devices = team.appending(path: "devices")
+        var macs = [Mac]()
+        for index in 0..<5 {
+            let mac = start("Team\(index)", mine)
+            if index < 3 { mac.sync.select(.snippets, true) }
+            if index == 0 {
+                mac.sync.create(at: team, preview: try mac.sync.preview())
+            } else {
+                mac.sync.connect(team)
+                try await settle(mac.sync)
+                mac.sync.choose(try XCTUnwrap(mac.sync.decision?.choices.first))
+            }
+            try await settle(mac.sync)
+            macs.append(mac)
+        }
+        let writer1 = macs[0], writer2 = macs[1], idle = macs[3], other = macs[4]
+        func head() throws -> SyncProfile {
+            let heads = try Revision.latest(SyncFolder(url: team).coordinated().revisions)
+            XCTAssertEqual(heads.count, 1)
+            return heads[0].profile
+        }
+        func files() throws -> [URL: Data] {
+            try Dictionary(uniqueKeysWithValues: FileManager.default
+                .contentsOfDirectory(at: devices, includingPropertiesForKeys: nil).map { ($0, try Data(contentsOf: $0)) })
+        }
+        /// Publishes from both Macs before either file reaches the other.
+        func apart(_ a: Mac, _ b: Mac) async throws {
+            let before = try files()
+            try await check(a)
+            let changed = try files().filter { before[$0.key] != $0.value }
+            XCTAssertEqual(changed.count, 1)
+            for url in changed.keys {
+                if let data = before[url] { try data.write(to: url) } else { try FileManager.default.removeItem(at: url) }
+            }
+            try await check(b)
+            for (url, data) in changed { try data.write(to: url) }
+        }
+        func choose(_ mac: Mac, _ engine: String?) async throws {
+            let choice = mac.sync.review?.choices.first { $0.profile.search?.engine == engine }
+            XCTAssertNotNil(mac.sync.review)
+            mac.sync.choose(choice)
+            try await settle(mac.sync)
+            try await check(mac)
+        }
+        // A Mac without edits picks the one that doesn’t sync snippets.
+        writer1.profile.features[.snippets] = edited
+        other.profile.search = profile("bing").search
+        try await apart(writer1, other)
+        try await check(idle)
+        try await choose(idle, "bing")
+        XCTAssertEqual(try head().features[.snippets], edited)
+        XCTAssertEqual(try head().search?.engine, "bing")
+        try await check(writer1, writer2, other)
+        // Snippets that two Macs changed are left to a Mac that syncs them.
+        writer1.profile.features[.snippets] = mine
+        writer2.profile.features[.snippets] = theirs
+        try await apart(writer1, writer2)
+        idle.sync.check()
+        for _ in 0..<500 where idle.sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+        idle.sync.choose(nil)
+        for _ in 0..<500 where idle.sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(idle.sync.problem)
+        try await check(writer1)
+        writer1.sync.choose(nil)
+        try await settle(writer1.sync)
+        try await check(writer1, writer2)
+        XCTAssertEqual(try head().features[.snippets], mine)
+
+        // Turning a section off again takes back what wasn’t written yet.
+        let secret = start("Secret", mine), place = root.appending(path: "Place")
+        secret.profile.features[.quicklinks] = theirs
+        secret.sync.create(at: place, preview: try secret.sync.preview())
+        try await settle(secret.sync)
+        func stored() throws -> SyncProfile? { try SyncFolder(url: place).coordinated().revisions.first?.profile }
+        let manifest = place.appending(path: "manifest.json"), away = root.appending(path: "away")
+        try FileManager.default.moveItem(at: manifest, to: away)
+        secret.sync.select(.snippets, true)
+        secret.sync.check()
+        for _ in 0..<500 where secret.sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(secret.sync.pending)
+        secret.sync.select(.snippets, false)
+        try FileManager.default.moveItem(at: away, to: manifest)
+        try await check(secret)
+        XCTAssertEqual(try stored()?.features, [:])
+        // What the folder has stays there, and turning the same contents on again needs no review.
+        secret.sync.select(.snippets, true)
+        try await check(secret)
+        secret.sync.select(.snippets, false)
+        try await check(secret)
+        XCTAssertEqual(try stored()?.features[.snippets], mine)
+        secret.sync.select(.snippets, true)
+        try await check(secret)
+        secret.profile.features[.snippets] = edited
+        try await check(secret)
+        XCTAssertNil(secret.sync.review)
+        XCTAssertEqual(try stored()?.features[.snippets], edited)
+        // One of two new sections needs a review. The first choice works.
+        let late = start("Late", mine)
+        late.profile.features[.quicklinks] = theirs
+        late.sync.connect(place)
+        try await settle(late.sync)
+        late.sync.choose(try XCTUnwrap(late.sync.decision?.choices.first))
+        try await settle(late.sync)
+        late.sync.select(.snippets, true)
+        late.sync.select(.quicklinks, true)
+        try await check(late)
+        late.sync.choose(try XCTUnwrap(late.sync.decision?.choices.first))
+        try await settle(late.sync)
+        XCTAssertEqual(late.profile.features[.snippets], edited)
+        XCTAssertEqual(late.profile.features[.quicklinks], theirs)
+    }
+
+    func testMeetings() {
+        func link(_ texts: String?...) -> String? { MeetingLink.first(in: texts)?.url.absoluteString }
+        let zoom = "https://acme.zoom.us/j/123456789?pwd=aB-c_1.1"
+        XCTAssertEqual(link(nil, "会議室A", "参加: \(zoom)、パスコード 1"), zoom)
+        XCTAssertEqual(link("https://zoom.us/u/abc https://support.zoom.us/hc \(zoom)"), zoom)
+        XCTAssertEqual(link("https://meet.google.com/abc-defg-hij", zoom), "https://meet.google.com/abc-defg-hij")
+        XCTAssertEqual(
+            link(#"<a href="https://zoom.us/j/123456789?a=1&amp;pwd=x">Join</a>"#), "https://zoom.us/j/123456789?a=1&pwd=x")
+        XCTAssertEqual(link("Join<br>\(zoom)<br>ID&nbsp;1"), zoom)
+        XCTAssertEqual(link("https://www.google.com/url?q=https://zoom.us/j/123456789?pwd%3Dabc&sa=D"),
+            "https://zoom.us/j/123456789?pwd=abc")
+        XCTAssertEqual(
+            link("https://nam12.safelinks.protection.outlook.com/?url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join%2F19%253ameeting_abc%2540thread.v2%2F0&data=05"),
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0")
+        for text in ["https://zoom.us.example.com/j/123456789", "http://zoom.us/j/123456789", "https://meet.google.com/", "https://teams.microsoft.com/"] {
+            XCTAssertNil(link(text), text)
+        }
+        func app(_ text: String) -> String? { MeetingLink.first(in: [text])?.appURL?.absoluteString }
+        XCTAssertEqual(app(zoom), "zoommtg://acme.zoom.us/join?action=join&confno=123456789&pwd=aB-c_1.1")
+        XCTAssertNil(app("https://zoom.us/my/someone"))
+        XCTAssertNil(app("https://meet.google.com/abc-defg-hij"))
+        XCTAssertEqual(app("https://teams.live.com/meet/123?p=x"), "msteams://teams.live.com/meet/123?p=x")
+
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func at(_ minutes: Double) -> Date { start.addingTimeInterval(minutes * 60) }
+        func meeting(_ id: String, _ from: Double = 0, _ to: Double = 30, link: Bool = true, title: String = "MTG") -> Meeting {
+            Meeting(id: id, title: title, start: at(from), end: at(to),
+                link: link ? MeetingLink(URL(string: "https://meet.google.com/abc-defg-hij")!) : nil)
+        }
+        var agenda = Agenda()
+        agenda.replace([meeting("b", 10, 40), meeting("a"), meeting("a"), meeting("c", link: false)], at: at(-1))
+        XCTAssertEqual(agenda.alerts, [])
+        agenda.advance(to: start)
+        XCTAssertEqual(agenda.alerts.map(\.id), ["a"])
+        agenda.advance(to: at(29))
+        XCTAssertEqual(agenda.alerts.map(\.id), ["a"])  // b の開始から 5 分を過ぎて初めて更新された
+        agenda.advance(to: at(30))
+        XCTAssertEqual(agenda.alerts, [])
+
+        agenda.replace([meeting("e", 40, 40)], at: at(40))
+        XCTAssertEqual(agenda.alerts.map(\.id), ["e"])
+
+        agenda = Agenda()
+        agenda.replace([meeting("a"), meeting("b"), meeting("c", 10, 40)], at: at(-5))
+        agenda.join("a")
+        XCTAssertEqual(agenda.next(at: at(-5), lead: nil)?.id, "a")
+        agenda.dismiss("b")
+        agenda.advance(to: start)
+        XCTAssertEqual(agenda.alerts, [])
+        XCTAssertEqual(agenda.next(at: at(4), lead: nil)?.id, "a")
+        XCTAssertEqual(agenda.next(at: at(5), lead: nil)?.id, "c")
+        XCTAssertNil(agenda.next(at: at(5), lead: 4))
+        XCTAssertEqual(agenda.next(at: at(5), lead: 5)?.id, "c")
+        agenda.advance(to: at(10))
+        agenda.replace([], at: at(11))
+        XCTAssertEqual(agenda.alerts, [])
+        agenda.replace([meeting("d", 24 * 60 + 1, 24 * 60 + 30)], at: start)
+        XCTAssertNil(agenda.next(at: start, lead: nil))
+
+        XCTAssertEqual(meeting("a").label(at: at(-11.5)), "MTG · in 12 min")
+        XCTAssertEqual(meeting("a").label(at: at(-65)), "MTG · in 1 h 5 min")
+        XCTAssertEqual(meeting("a").label(at: at(-120)), "MTG · in 2 h")
+        XCTAssertEqual(meeting("a", title: "週次\n定例").label(at: start), "週次 定例 · now")
+        XCTAssertEqual(meeting("a", title: " ").label(at: start), "Untitled Event · now")
+        XCTAssertEqual(
+            meeting("a", title: String(repeating: "あ", count: 25)).label(at: start),
+            String(repeating: "あ", count: 24) + "… · now")
+    }
+
+    func testWorkflowValidationAndCancellation() async throws {
+        let board = Board()
+        let screen = Action(Descriptor("screen", "", "", output: .image, needsScreen: true)) { _, _ in
+            .image(Fixture())
+        }
+        let read = Action(Descriptor("read", "", "", input: .image, output: .text)) { _, _ in .text("結果") }
+        let started = expectation(description: "recognition started")
+        let id = UUID()
+        let stop = Action(Descriptor("stop", "", "", input: .image, output: .text)) { _, context in
+            XCTAssertEqual(context.executionID, id)
+            started.fulfill()
+            try? await Task.sleep(for: .seconds(3))
+            return .text("late")
+        }
+        let write = Action(Descriptor("write", "", "", input: .text)) { value, _ in
+            if case .text(let text) = value { await board.append(text) }
+            return .none
+        }
+        let flows = [
+            ("copy", ["screen", "read", "write"]), ("cancel", ["screen", "stop", "write"]),
+            ("broken", ["screen", "write"]),
+        ].map { (Descriptor($0.0, "", "", needsScreen: true), $0.1) }
+        for granted in [true, false] {
+            let runtime = Runtime([screen, read, stop, write], workflows: flows, authorize: { granted })
+            XCTAssertEqual(runtime.issues, ["broken"])
+            do {
+                _ = try await runtime.execute("copy", context: context)
+                XCTAssertTrue(granted)
+                let task = Task { try await runtime.execute("cancel", context: context, id: id) }
+                await fulfillment(of: [started], timeout: 2)
+                await runtime.cancel(id)
+                _ = try await task.value
+                XCTFail("Expected cancellation")
+            } catch Failure.permission { XCTAssertFalse(granted) } catch is CancellationError {
+                XCTAssertTrue(granted)
+            }
+        }
+        let values = await board.values
+        XCTAssertEqual(values, ["結果"])
+    }
+
+    func testBrowserRules() throws {
+        func matches(_ kind: URLCondition.Kind, _ pattern: String, _ url: String) -> Bool {
+            URLCondition(kind: kind, pattern: pattern).matches(URL(string: url)!)
+        }
+        XCTAssertTrue(matches(.domain, "example.com", "http://App.Example.com:8080/x"))
+        XCTAssertTrue(matches(.domain, "https://example.com/", "https://example.com"))
+        for url in ["https://notexample.com", "https://example.com.evil.test", "https://evil.test/example.com",
+                    "https://example.com@evil.test"] {
+            XCTAssertFalse(matches(.domain, "example.com", url), url)
+            XCTAssertFalse(matches(.prefix, "example.com", url), url)
+        }
+        XCTAssertTrue(matches(.prefix, "example.com/team", "https://www.example.com/team-a?x=1"))
+        XCTAssertTrue(matches(.prefix, "https://www.example.com/", "http://example.com"))
+        XCTAssertFalse(matches(.prefix, "example.com/team", "https://example.com/Team"))
+        XCTAssertFalse(matches(.prefix, "example.com/team", "https://app.example.com/team"))
+        XCTAssertTrue(matches(.contains, "TEAM", "https://example.com/my-team?id=1"))
+        XCTAssertTrue(matches(.contains, "https://example.com/a", "http://example.com/a/b"))
+        XCTAssertFalse(matches(.contains, "https", "https://example.com"))
+        XCTAssertTrue(matches(.contains, "チーム", "https://example.com/%E3%83%81%E3%83%BC%E3%83%A0"))
+        XCTAssertTrue(matches(.contains, "%E3%83%81", "https://example.com/%E3%83%81"))
+        XCTAssertTrue(matches(.domain, "*.example.com", "https://app.example.com"))
+        XCTAssertTrue(matches(.prefix, "example.com./チーム", "https://example.com/%e3%83%81%E3%83%bc%e3%83%a0/1"))
+        XCTAssertFalse(URLCondition(kind: .domain, pattern: "ftp://example.com").isValid)
+        XCTAssertTrue(matches(.domain, ".example.com", "https://app.example.com"))
+        XCTAssertFalse(URLCondition(kind: .prefix, pattern: "*.example.com/a").isValid)
+        for kind in URLCondition.Kind.allCases { XCTAssertFalse(URLCondition(kind: kind, pattern: " ").isValid) }
+        XCTAssertFalse(URLCondition(kind: .domain, pattern: "/path").isValid)
+
+        let slack = "com.tinyspeck.slackmacgap"
+        let work = Destination.profile("Profile 1")
+        let domain = URLCondition(kind: .domain, pattern: "example.com")
+        XCTAssertFalse(BrowserRule(destination: work).isValid)
+        XCTAssertTrue(BrowserRule(destination: work, sources: [slack]).isValid)
+        var preferences = BrowserPreferences()
+        preferences.fallback = .profile("Default")
+        preferences.rules = [
+            BrowserRule(enabled: false, destination: .prompt, conditions: [domain]),
+            BrowserRule(destination: work, conditions: [domain], sources: [slack]),
+            BrowserRule(destination: .app("b"), conditions: [domain]),
+            BrowserRule(destination: .app("c"), sources: [slack]),
+        ]
+        func route(_ url: String, _ source: String?, choosing: Bool = false) -> Destination {
+            preferences.destination(for: URL(string: url)!, source: source, choosing: choosing)
+        }
+        XCTAssertEqual(route("https://example.com", slack), work)
+        XCTAssertEqual(route("https://example.com", nil), .app("b"))
+        XCTAssertEqual(route("https://other.test", slack), .app("c"))
+        XCTAssertEqual(route("https://other.test", nil), .profile("Default"))
+        XCTAssertEqual(route("https://example.com", slack, choosing: true), .prompt)
+
+        preferences.profiles = [ChromeProfile(directory: "Default", name: "Personal")]
+        XCTAssertEqual(preferences.attempts(work), [.profile("Default"), .safari])
+        XCTAssertEqual(preferences.attempts(.safari), [.safari, .profile("Default")])
+        preferences.fallback = .prompt
+        XCTAssertEqual(preferences.attempts(.app("b")), [.app("b"), .safari])
+
+        let state = #"{"profile":{"info_cache":{"Profile 10":{"name":"C"},"Profile 2":{"name":"B"},"Default":{"name":"A"}}}}"#
+        XCTAssertEqual(try ChromeProfiles.parse(Data(state.utf8)).map(\.directory), ["Default", "Profile 2", "Profile 10"])
+        // Chrome と同じく、写真を選んだか、アイコンを選んでいないプロファイルだけに写真を使う。
+        let pictures = #"{"profile":{"info_cache":{"1":{"name":"A","gaia_picture_file_name":"a.png","use_gaia_picture":true},"2":{"name":"B","gaia_picture_file_name":"b.png","is_using_default_avatar":true},"3":{"name":"C","gaia_picture_file_name":"c.png","is_using_default_avatar":false},"4":{"name":"D","gaia_picture_file_name":"","use_gaia_picture":true}}}}"#
+        XCTAssertEqual(
+            try ChromeProfiles.parse(Data(pictures.utf8)) { Data($0.utf8) }.map { $0.picture.map { String(decoding: $0, as: UTF8.self) } },
+            ["1/a.png", "2/b.png", nil, nil])
+        XCTAssertThrowsError(try ChromeProfiles.parse(Data("{}".utf8))) {
+            XCTAssertEqual($0 as? ChromeProfiles.Problem, .unreadable)
+        }
+
+        var selection = PromptSelection(destinations: [.safari, .app("b"), .app("c")])
+        XCTAssertNil(selection.press(keyCode: 123, characters: nil, command: false))
+        XCTAssertEqual(selection.index, 0)
+        XCTAssertNil(selection.press(keyCode: 124, characters: nil, command: false))
+        XCTAssertNil(selection.press(keyCode: 119, characters: nil, command: false))  // Fn + →
+        XCTAssertEqual(selection.index, 2)
+        XCTAssertNil(selection.press(keyCode: 115, characters: nil, command: false))  // Fn + ←
+        XCTAssertEqual(selection.press(keyCode: 36, characters: "\r", command: false), .open(.app("b")))
+        XCTAssertEqual(selection.press(keyCode: 76, characters: "\u{3}", command: false), .open(.app("b")))  // Fn + Return
+        XCTAssertEqual(selection.press(keyCode: 20, characters: "3", command: false), .open(.app("c")))
+        XCTAssertNil(selection.press(keyCode: 21, characters: "4", command: false))
+        XCTAssertEqual(selection.press(keyCode: 8, characters: "c", command: true), .copy)
+        XCTAssertEqual(selection.press(keyCode: 53, characters: nil, command: false), .cancel)
+        XCTAssertEqual(PromptSelection.columns(2, in: 50), 1)
+        let area = CGRect(x: -1000, y: 0, width: 1000, height: 600)
+        let size = CGSize(width: 300, height: 100)
+        XCTAssertEqual(PromptSelection.frame(size: size, pointer: CGPoint(x: -500, y: 300), in: area),
+            CGRect(x: -650, y: 250, width: 300, height: 100))
+        XCTAssertEqual(PromptSelection.frame(size: size, pointer: CGPoint(x: -5, y: 2), in: area),
+            CGRect(x: -300, y: 0, width: 300, height: 100))
+    }
+
+    func testSharedSettings() throws {
+        let work = Destination.profile("Profile 1"), personal = Destination.profile("Default")
+        var mac = BrowserPreferences()
+        mac.profiles = [.init(directory: "Default", name: "Personal"), .init(directory: "Profile 1", name: "Work")]
+        mac.fallback = work
+        mac.shown = [.safari, work]
+        mac.rules = [BrowserRule(destination: personal, conditions: [.init(kind: .domain, pattern: "example.com")])]
+        let shared = mac.shared
+        XCTAssertEqual(shared.fallback, .named("Work"))
+        XCTAssertEqual(try mac.applying(shared), mac)
+
+        // The same directory is another account on this Mac.
+        var other = BrowserPreferences()
+        other.profiles = [.init(directory: "Default", name: "Work")]
+        other = try other.applying(shared)
+        XCTAssertEqual(other.fallback, personal)
+        XCTAssertEqual(other.rules[0].destination, .named("Personal"))
+        XCTAssertEqual(other.attempts(.named("Personal")), [personal, .safari])
+        XCTAssertEqual(other.shared, shared)
+        other.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 7", name: "Personal")])
+        XCTAssertEqual(other.rules[0].destination, .profile("Profile 7"))
+        // Losing Chrome must not change what other Macs get.
+        other.setProfiles([])
+        XCTAssertEqual(other.shared, shared)
+
+        // Two profiles with the same name can’t be told apart, except for a choice already made here.
+        var twins = mac
+        twins.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 1", name: "Work")])
+        XCTAssertEqual(try twins.applying(twins.shared), twins)
+        twins.fallback = .safari
+        XCTAssertEqual(try twins.applying(shared).fallback, .named("Work"))
+        // Another Mac shows the name once, and adding a choice there keeps both here.
+        twins.shown = [work, personal]
+        XCTAssertEqual(twins.shared.shown, [.named("Work")])
+        var added = twins.shared
+        added.shown?.append(.safari)
+        XCTAssertEqual(try twins.applying(added).shown, [work, personal, .safari])
+        var unsafe = shared
+        unsafe.fallback = work
+        XCTAssertThrowsError(try mac.applying(unsafe))
+
+        // Turning a feature on needs access on each Mac, so that stays.
+        var snippets = SnippetPreferences()
+        snippets.enabled = true
+        snippets.snippets = [Snippet(name: "A", text: "a", keyword: ";a")]
+        XCTAssertFalse(try SnippetPreferences().applying(snippets.shared).enabled)
+        XCTAssertEqual(try SnippetPreferences().applying(snippets.shared).snippets, snippets.snippets)
+        snippets.snippets.append(Snippet(name: "B", text: "b", keyword: ";ab"))
+        XCTAssertThrowsError(try SnippetPreferences().applying(snippets.shared))
+        var remaps = RemapPreferences()
+        remaps.enabled = true
+        remaps.rules.removeLast()
+        XCTAssertFalse(try RemapPreferences().applying(remaps.shared).enabled)
+        XCTAssertEqual(try RemapPreferences().applying(remaps.shared).rules, remaps.rules)
+        remaps.rules.append(remaps.rules[0])
+        XCTAssertThrowsError(try RemapPreferences().applying(remaps.shared))
+    }
+
+    @MainActor func testBrowserRouting() async {
+        let work = Destination.profile("Profile 1"), personal = Destination.profile("Default")
+        var preferences = BrowserPreferences()
+        preferences.fallback = personal
+        preferences.shown = [.safari, work]
+        preferences.profiles = [.init(directory: "Default", name: "Personal"), .init(directory: "Profile 1", name: "Work")]
+        preferences.rules = [
+            BrowserRule(destination: work, conditions: [.init(kind: .domain, pattern: "example.com")]),
+            BrowserRule(destination: .prompt, conditions: [.init(kind: .domain, pattern: "ask.test")]),
+        ]
+        let router = BrowserRouter(preferences) { _ in }
+        let links = ["https://example.com", "https://ask.test/1", "https://ask.test/2", "https://other.test", "file:///tmp/a"]
+            .map { URL(string: $0)! }
+        var opened = [String](), notices = [String](), asked = [[Destination]](), copied = [String]()
+        var broken = Set<Destination>()
+        var answers = [PromptResult.open(.safari), .copy, .cancel]
+        router.notice = { notices.append($0) }
+        router.options = { _ in [.safari, personal, work].map { .init(destination: $0, name: "\($0)", badge: nil, app: URL(filePath: "/")) } }
+        router.ask = { asked.append($0.map(\.destination)); return answers.removeFirst() }
+        router.copy = { copied.append($0) }
+        router.open = { urls, destination in
+            if broken.contains(destination) { throw Failure.invalid }
+            opened += urls.map { "\($0.host()!) \(destination)" }
+        }
+        // macOS は 1 回の操作でも URL を 1 件ずつ渡す。その分はまとめて尋ね、別のアプリからのリンクは順番を待つ。
+        for link in links { router.receive([link], source: nil, choosing: false) }
+        router.receive([links[1]], source: "mail", choosing: false)
+        await router.receive([links[0]], source: nil, choosing: true).value
+        XCTAssertEqual(asked, Array(repeating: [.safari, work], count: 3))
+        XCTAssertEqual(opened.sorted(), [
+            "ask.test \(Destination.safari)", "ask.test \(Destination.safari)", "example.com \(work)", "other.test \(personal)",
+        ].sorted())
+        XCTAssertEqual(copied, ["https://ask.test/1"])
+        XCTAssertEqual(notices, [])
+
+        opened = []
+        broken = [work, personal]
+        await router.receive([links[0]], source: nil, choosing: false).value
+        XCTAssertEqual(opened, ["example.com \(Destination.safari)"])
+        XCTAssertEqual(notices.count, 1)
+
+        broken = []
+        opened = []
+        router.refreshProfiles { throw ChromeProfiles.Problem.blocked }
+        XCTAssertEqual(router.problem, .blocked)
+        XCTAssertEqual(router.preferences.profiles.count, 2)
+        router.refreshProfiles { [.init(directory: "Default", name: "Renamed")] }
+        XCTAssertNil(router.problem)
+        XCTAssertEqual(router.preferences.profiles.map(\.name), ["Renamed"])
+        await router.receive([links[0]], source: nil, choosing: false).value
+        XCTAssertEqual(opened, ["example.com \(personal)"])
+        XCTAssertEqual(notices.count, 2)
+
+        // 選択を待つ間に間隔を空けて届いたリンクは、同じアプリからでも別々に尋ねる。
+        var pending = 3
+        router.ask = { _ in
+            pending -= 1
+            try? await Task.sleep(for: .milliseconds(250))
+            return .cancel
+        }
+        router.receive([links[1]], source: nil, choosing: false)
+        try? await Task.sleep(for: .milliseconds(80))
+        router.receive([links[1]], source: nil, choosing: false)
+        try? await Task.sleep(for: .milliseconds(80))
+        await router.receive([links[2]], source: nil, choosing: false).value
+        XCTAssertEqual(pending, 0)
+
+        // 出せる項目がなければ、使えるものをすべて出す。
+        asked = []
+        preferences.shown = [.profile("Gone")]
+        XCTAssertNoThrow(try router.update(preferences))
+        router.ask = { asked.append($0.map(\.destination)); return .cancel }
+        await router.receive([links[1]], source: nil, choosing: false).value
+        XCTAssertEqual(asked, [[.safari, personal, work]])
+
+        router.refreshProfiles { throw ChromeProfiles.Problem.missing }
+        XCTAssertEqual(router.problem, .missing)
+        XCTAssertEqual(router.preferences.profiles, [])
+    }
+}
+
+/// 左上を原点として、画素の RGBA を返す。
+private func pixels(_ image: CGImage) throws -> (Int, Int) -> [UInt8] {
+    let row = image.width * 4
+    var bytes = [UInt8](repeating: 0, count: row * image.height)
+    try bytes.withUnsafeMutableBytes { buffer in
+        let context = try XCTUnwrap(
+            CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: row,
+                space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return { x, y in Array(bytes[(y * row + x * 4)..<(y * row + x * 4 + 4)]) }
+}
+
+private final class Fixture: ImageReference {}
+private actor Board {
+    var values = [String]()
+    func append(_ text: String) { values.append(text) }
+}
+
+/// A Mac with its own settings and sync, without the app.
+@MainActor private final class Mac {
+    var profile: SyncProfile
+    private(set) var sync: SettingsSync!
+
+    init(_ profile: SyncProfile, _ store: Store) {
+        self.profile = profile
+        sync = SettingsSync(store: store, read: { [unowned self] in self.profile.only($0) }, validate: { _ in },
+            route: { _ in nil }, label: { _ in "" }, occupied: { false },
+            apply: { [unowned self] value, commit in
+                try commit { _ in }
+                self.profile = self.profile.overlaid(by: value)
+            })
+        // Folder notifications would otherwise start checks between the steps.
+        sync.automaticCheckDelay = .seconds(3600)
+        sync.start()
+    }
+}
+
+private actor ShortcutSource {
+    private var output: String?
+    private(set) var calls = 0
+    init(_ output: String) { self.output = output }
+
+    func set(_ output: String?) { self.output = output }
+
+    func list() async throws -> String {
+        calls += 1
+        try await Task.sleep(for: .milliseconds(10))
+        guard let output else { throw Failure.invalid }
+        return output
+    }
+}

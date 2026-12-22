@@ -1,0 +1,87 @@
+<p align="center">
+  <img src="site/icon.png" width="128" alt="Capeshift icon">
+</p>
+
+# Capeshift
+
+A macOS menu bar app that opens a command palette with **⌥ Space**. Launch apps, capture the screen, copy text from it, and arrange windows by typing a name, or assign a key to anything you use often.
+
+Capeshift is in development (0.1.0). There is no download yet, so you need to build it from source.
+
+## Features
+
+- **Search and launch**: find apps and commands, search the web, calculate, convert units and currencies, open saved links (Quicklinks), and run shortcuts from the Shortcuts app
+- **Capture**: capture an area, copy text from the screen, and annotate with arrows, text, mosaic, or blackout
+- **Windows**: halves, quarters, thirds, two thirds, maximize, and moving between displays
+- **Typing**: key remapping, snippets with automatic expansion, and clipboard history
+- **Translation and summaries**: translate or summarize the text you selected in any app, then copy the result or put it in place of the original (needs an OpenCode Go API key)
+- **Web page summaries**: summarize the page open in Chrome or Safari (needs the [Raycast Companion](https://www.raycast.com/browser-extension) extension and an OpenCode Go API key; the Raycast app isn't needed)
+- **Links and meetings**: open links in a browser or Chrome profile based on rules, see your next event, and join meetings
+- **System commands**: appearance, sleep, screen lock, volume, media playback, Trash, and more
+- **Import and sync**: import from Raycast, and sync settings between Macs through a folder in iCloud Drive or Dropbox
+
+## Build
+
+Requires macOS 14 or later and Xcode. There are no external dependencies.
+
+```sh
+xcodebuild -project Capeshift.xcodeproj -scheme Capeshift -configuration Release -derivedDataPath "$PWD/DerivedData" build
+open DerivedData/Build/Products/Release/Capeshift.app
+```
+
+If `xcodebuild` fails because it points to the Command Line Tools, run `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` first.
+
+Builds are ad hoc signed by default, so macOS may ask for permissions again after a rebuild. To avoid this, name a code signing certificate from your keychain in `App/Local.xcconfig`. A self-signed certificate works. Don't commit this file.
+
+```
+CODE_SIGN_IDENTITY = Your Certificate Name
+```
+
+## Usage
+
+The palette opens when you start the app. After that, press **⌥ Space** or use the menu bar icon. Select with ↑↓ and press Return to run.
+
+| Type | Result |
+|---|---|
+| `ss` | Capture an area |
+| `ocr` | Copy text from the screen |
+| `left` | Move the window to the left half |
+| `12*(3+4)`, `72f to c`, `100 usd to jpy` | Calculate or convert; Return copies the result |
+| `g query` | Search Google |
+
+Press ⌘, to open Settings. Assign keys in Apps & Commands, or in Windows for window commands. Clipboard history, snippet expansion, key remapping, translation and summaries, reading web pages, and calendar events are off by default.
+
+## Permissions
+
+Searching and opening apps need no permissions. Capeshift asks for the others when a feature needs them.
+
+| Permission | Used for |
+|---|---|
+| Screen Recording | Capture and text recognition |
+| Accessibility | Arranging windows, pasting, reading the selected text, snippet expansion, key remapping, screen lock, and media playback |
+| Automation | Switching appearance, restarting, emptying the Trash, and similar actions |
+| Calendars | Showing events and joining meetings |
+
+## Privacy
+
+- No account is needed, and your history stays on your Mac.
+- Web searches open in your browser only when you run them. Nothing is sent while you type.
+- Exchange rates are fetched from the European Central Bank only when you type a currency conversion. Amounts and input are never sent.
+- Translation and summaries send the text you selected, or the text of the open page, to Muse Ember 1.1 through OpenCode Go, only when you run it. The provider keeps it for 30 days. Your API key is stored in the macOS keychain.
+- Clipboard history, snippets, and synced settings are **not encrypted**. A password that isn't marked as sensitive may be saved in the history.
+
+Settings and history are stored in `~/Library/Application Support/Capeshift/`.
+
+## Development
+
+```sh
+swift test --package-path Modules
+```
+
+| Path | Contents |
+|---|---|
+| `App/` | App startup and wiring between modules |
+| `Modules/` | Feature modules and tests (Swift package) |
+| `site/` | Landing page |
+
+See [DESIGN.md](DESIGN.md) for detailed behavior, module boundaries, and the sync format.

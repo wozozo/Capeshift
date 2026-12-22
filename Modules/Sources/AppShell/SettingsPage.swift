@@ -1,0 +1,120 @@
+import SwiftUI
+
+public enum SettingsPage: String, CaseIterable, Identifiable {
+    case general = "General"
+    case commands = "Apps & Commands"
+    case keyboard = "Keyboard"
+    case sync = "Sync"
+    case search = "Search"
+    case windows = "Windows"
+    case calendar = "Calendar"
+    case browsers = "Browsers"
+    case clipboard = "Clipboard"
+    case snippets = "Snippets"
+    case quicklinks = "Quicklinks"
+    case assistant = "AI"
+
+    static let main: [Self] = [.general, .commands, .keyboard, .sync]
+    static let features: [Self] = [
+        .search, .windows, .calendar, .browsers, .clipboard, .snippets, .quicklinks, .assistant,
+    ]
+
+    public var id: Self { self }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .commands: "command"
+        case .keyboard: "keyboard.fill"
+        case .sync: "arrow.triangle.2.circlepath"
+        case .search: "magnifyingglass"
+        case .windows: "rectangle.split.2x1.fill"
+        case .calendar: "calendar"
+        case .browsers: "globe"
+        case .clipboard: "list.clipboard.fill"
+        case .snippets: "text.quote"
+        case .quicklinks: "link"
+        case .assistant: "sparkles"
+        }
+    }
+
+    /// Introduces a feature at the top of its page.
+    var summary: String? {
+        switch self {
+        case .search: "Choose how the palette opens and searches the web."
+        case .windows: "Arrange windows with a shortcut or from the palette."
+        case .calendar: "See your next event and join meetings as they start."
+        case .browsers: "Open each link in the right browser or Chrome profile."
+        case .clipboard: "Find and reuse the text and images you copied."
+        case .snippets: "Insert text you use often with a few keys."
+        case .quicklinks: "Open saved links from the palette."
+        case .assistant: "Translate and summarize text with an AI model."
+        case .general, .commands, .keyboard, .sync: nil
+        }
+    }
+
+    /// The names of the settings on the page, for the search.
+    var settings: [String] {
+        switch self {
+        case .general: ["Launch at Login", "Screen Recording", "Accessibility", "Automation"]
+        case .commands: []
+        case .keyboard: ["Enable Key Remapping", "Rules", "Enable F18 Layer"]
+        case .sync: ["Sync on This Mac", "Create Sync Folder", "Connect Existing Folder", "Local Backups"]
+        case .search: ["Input Mode on Open", "Web Search", "Default Engine", "Search Keywords"]
+        case .windows: ["Enable Window Commands", "Assign Magnet Shortcuts"]
+        case .calendar: ["Show Upcoming Events", "Show in Menu Bar"]
+        case .browsers: ["Set as Default", "Open Links In", "Shown in Prompt", "Chrome Profiles", "Rules"]
+        case .clipboard: ["Save Clipboard History", "Keep History For", "Excluded Apps", "Delete Entries"]
+        case .snippets: ["Expand Keywords Automatically", "Excluded Apps", "Import"]
+        case .quicklinks: ["Import"]
+        case .assistant: ["Translate and Summarize Selected Text", "API Key", "Check Connection", "Read Pages with Raycast Companion"]
+        }
+    }
+
+    /// Other names the search finds the page by, such as those of earlier pages. It doesn't show them.
+    private var formerNames: [String] {
+        switch self {
+        case .general: ["Privacy", "Permissions"]
+        case .commands, .windows: ["Shortcuts"]
+        case .keyboard: ["Key Remapping", "Key Layer"]
+        default: []
+        }
+    }
+
+    static func matches(_ query: String) -> [SettingsMatch] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        func found(_ name: String) -> Bool { name.localizedCaseInsensitiveContains(term) }
+        return (main + features).flatMap { page in
+            (([page.rawValue] + page.formerNames).contains(where: found) ? [SettingsMatch(page: page, setting: nil)] : [])
+                + page.settings.filter(found).map { SettingsMatch(page: page, setting: $0) }
+        }
+    }
+}
+
+/// A page, or one setting on it, that matches a search.
+struct SettingsMatch: Identifiable, Hashable {
+    let page: SettingsPage
+    let setting: String?
+    var id: Self { self }
+}
+
+struct SettingsIcon: View {
+    let page: SettingsPage
+    let size: CGFloat
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        // On the selected row, the symbol and its tile have to stand out from the accent color.
+        // Elsewhere the tile is a fixed gray, because `.primary` fades into the translucent sidebar.
+        let selected = prominence == .increased
+        Image(systemName: page.symbol).font(.system(size: size * 0.54, weight: .medium))
+            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(0.75)))
+            .frame(width: size, height: size)
+            .background(
+                selected ? AnyShapeStyle(.white.opacity(0.2)) : AnyShapeStyle(Color.gray.opacity(0.27)),
+                in: .rect(cornerRadius: size * 0.24)
+            )
+            .accessibilityHidden(true)
+    }
+}

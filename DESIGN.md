@@ -1,0 +1,235 @@
+# Capeshift design
+
+This document describes the module boundaries, behavior, and sync format of the current implementation. For an overview, build steps, basic usage, and the list of permissions, see [README.md](README.md).
+
+## Modules
+
+Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and a Swift package (`Modules/`). It uses no external libraries.
+
+### Dependency rules
+
+- `Modules/Package.swift` enforces the dependencies. Any module can depend on CommandAPI. Only the modules that handle images (Capture, Annotation, OCR, Overlay, and Clipboard) also depend on ImageAccess.
+- Feature modules and AppShell never import each other. Only CapeshiftApp connects them.
+- CommandAPI depends only on Foundation. Keep feature-specific settings types, OS objects, and enums that list every feature out of it.
+- Modules expose only the types needed to create, register, and configure the feature. There is no shared AppState, no global variable for looking up services, and no notification bus for all features.
+
+### Ownership and boundaries
+
+| Owner | Owns | Boundary |
+|---|---|---|
+| CapeshiftApp | Startup order, dependency wiring, workflows, the order of steps for pasting and expanding snippets | Only connects features to each other |
+| AppShell | The palette, history, snippet search, confirmation, and settings screens; the menu bar; restoring focus | Doesn't decide search ranking or interpret keys |
+| CommandRuntime | Registering definitions and handlers, type checking, running and canceling | Has no branches for individual command IDs. Leaves the Screen Recording check to an injected handler |
+| Input | Hotkeys, turned-off items, the F18 layer, key remapping, keyword detection, sending keys | Returns as soon as it has sent a run request. Doesn't call UI or capture code |
+| Launcher | The app index, merging and ranking candidates, usage counts, launching | Doesn't handle history |
+| Capture | Capturing the screen, area selection, preventing concurrent captures | Doesn't decide what happens to the capture |
+| ImageAccess | Immutable images and references to them, writing PNGs | Doesn't add to history |
+| Annotation | The editor, drawn content, undo, flattening | Leaves copying and saving to the handlers passed in |
+| OCR | Text recognition | Only returns a string; doesn't copy it |
+| Overlay | The thumbnail shown after a capture | Doesn't depend on where the capture came from |
+| Clipboard | Reading and writing the pasteboard, detecting changes, deciding what may be recorded, temporary writes and restoring | Doesn't save what it reads |
+| History | The history SQLite database, search, retention period and item limit | Doesn't touch the pasteboard |
+| Preferences | Saving and syncing settings | Each feature owns its settings types, defaults, and validation |
+| WindowLayout | Calculating layouts, moving windows, positions for restoring | Picks the target from the app that was active just before the command was invoked |
+| SystemCommands | Defining and running system commands | Keeps confirmation text in the definitions but doesn't show the confirmation screen |
+| Snippets | Snippets, placeholders, import, the editor | Doesn't touch the pasteboard or keys |
+| RaycastImport | Decrypting and reading `.rayconfig`, the import screen | CapeshiftApp does the saving, through each feature |
+| Meetings | Reading events, detecting meeting links, the menu bar item and the join screen | Neither changes nor saves events |
+| Browsers | Deciding where to open a link, the chooser, launching browsers | Doesn't save URLs or change Chrome's files |
+| Calculator | Expressions, units, and currencies; fetching exchange rates | The calculation functions neither use the network nor save anything |
+| Quicklinks | Registering links, replacing `{query}`, opening links | Launcher decides the ranking |
+| Assistant | Translation and summary requests to OpenCode Go, storing the API key, settings | Doesn't read the selection or handle UI. Doesn't save the text or the result |
+| BrowserPages | Communicating with Raycast Companion, reading the text of the visible tab, settings | Doesn't save the page text. Never asks the extension to run scripts or read browsing history |
+| AppleShortcuts | Listing and running shortcuts from the Shortcuts app | Doesn't save the list or the names. Launcher decides the ranking |
+
+## Running commands
+
+A command uses the same definition and handler whether it is run from the palette, a key, the menu bar, or a thumbnail.
+
+- A `Descriptor` holds the ID, display name, aliases, input and output types, confirmation text, and so on. Paired with a handler, it forms an `Action`, which is registered with the Runtime.
+- IDs are independent of display names. Never reuse a retired ID for another purpose.
+- An `Invocation` holds the target display and the app that was active just before the command was invoked. The frontmost app is not looked up again after the palette appears.
+- A workflow runs `Action`s with matching types in order. If one is canceled or fails, the rest don't run, so copying comes last.
+- At startup, the Runtime detects duplicate IDs, missing references, and type mismatches. It disables only the affected commands and shows them in Settings.
+- Commands that need confirmation ask before they are passed to the Runtime, wherever they are run from. Cancel is selected by default.
+- Cancellation is not reported as a failure.
+
+| Workflow | Order |
+|---|---|
+| `screen.preview` | capture.region → overlay.show |
+| `screen.text` | capture.region → vision.readText → clipboard.writeText |
+| `screen.copy` | capture.region → clipboard.writeImage |
+| `image.edit` | image.annotate → overlay.show |
+| `image.text` | vision.readText → clipboard.writeText |
+| `calculator.copy` | clipboard.writeText |
+| `answer.copy` | clipboard.writeText |
+
+The UI runs on the main thread. Indexing and text recognition run asynchronously. Key monitoring runs on its own thread and never waits for the UI or asynchronous work to finish.
+
+## Feature behavior
+
+### Palette and search
+
+- Results are ranked by exact match, prefix match, substring match, then characters that match only in order. Within the same rank, items used more often come first, and system commands, window commands, and Apple shortcuts come later.
+- When input can be read in more than one way, web search keywords and engine names take priority, then Quicklink keywords, then names. Exact and prefix matches on app names still stay above web searches.
+- The Return that confirms a Japanese input conversion doesn't run anything.
+- The app index is built at startup. Newly added apps appear only after a restart.
+- Calculations are rounded to 10 decimal places and conversions to 4. Conversion results with an absolute value below 1 use 4 significant digits. `200+10%` is 220. `mb` means bytes and `Mb` means bits.
+- Currencies use the ECB reference rates. Rates are not fetched again for 6 hours, and saved rates are used when offline. If the target currency is omitted, the currency of the Mac's region is used.
+- Quicklinks can't open files or scripts.
+- Apple shortcuts run through `/usr/bin/shortcuts`. The list is reloaded in the background at startup and each time the palette or Settings opens. If it can't be loaded, the previous list is used. No input is passed and no output is shown.
+
+### Keys
+
+- An app's key launches the app or brings it to the front, or hides it if it is already frontmost. Turned-off items appear in neither the palette nor the hotkeys, but keep their key assignments.
+- Keys for apps missing from the index and for deleted Apple shortcuts stay reserved. Non-exclusive registrations by other apps can't always be detected.
+- The F18 layer, key remapping, and automatic expansion share one `CGEventTap`. F18 is checked first.
+- Releasing F18 within 250 ms opens the palette; holding it longer shows the list of shortcuts. S captures an area and T recognizes text. Other keys pass through and cancel the tap.
+- Key remapping is limited to tapping a modifier key on its own (under 500 ms) and to combinations whose modifiers match exactly. Events with no left/right information are treated as left. Events sent by Capeshift are not remapped again.
+- If monitoring times out 3 times within 10 seconds, it stops and doesn't resume until it is turned on again in Keyboard settings.
+- Keys are not remapped while Secure Input is active or on the login screen. Don't use this together with Karabiner-Elements or similar tools.
+- Mapping Caps Lock to Control is left to macOS settings. It arrives as right ⌃, so set the rule's Side to Either or Right.
+
+### Capture and images
+
+- An area selection stays within one display. Capeshift's own windows are not captured. Starting another capture while one is in progress returns "busy".
+- If something else is copied during text recognition or editing, the newer copy is kept.
+- An image is released when its last reference goes away. Once a thumbnail is closed, an unsaved image is gone.
+- Drawn content is flattened, and the original image is not included in the output. Mosaic can sometimes be reversed, so use blackout for sensitive information.
+
+### Windows and system commands
+
+- On portrait displays, thirds and two thirds are split vertically, from top to bottom. Positions for restoring are lost when the app quits.
+- Registering the Magnet layout in one step doesn't change existing assignments or keys already in use, and shows a list of what was skipped.
+- Apps are never force quit.
+- Locking the screen sends ⌃⌘Q. Keyboard layouts where Q isn't in its QWERTY position are not supported, and ⌃⌘Q can't be assigned.
+
+### Clipboard history and snippets
+
+- History holds up to 1,000 items, which are deleted after 1 day, 7 days (the default), or 30 days. Text and images are both stored in `History/history.sqlite` so that additions and deletions can't get out of step.
+- Content marked as sensitive or transient, copies made in excluded apps, and files are not recorded. Nothing is recorded either when macOS denies reading or is set to ask every time.
+- Pasting sends ⌘V. Keyboard layouts where V isn't in its QWERTY position are not supported.
+- A snippet can be up to 65,536 characters. Pasting and expansion place the text on the clipboard temporarily and restore the previous content once the text has been read. If text pasted from search isn't read within 1 second, it is left on the clipboard.
+- Automatic expansion works only while typing in an English input mode, and only for keywords typed after a delimiter. Keywords are case-sensitive. Nothing expands in excluded apps, in Capeshift's own windows, or while Secure Input is active.
+- If the expanded text isn't read within 1 second, Capeshift notifies the user. It retypes the keyword only if keystrokes are still being held back.
+- A password restored to the clipboard may no longer be cleared automatically by the password manager.
+
+### Translating and summarizing the selection
+
+- Translation goes into the Mac's language, or into English if the text is already in that language. If the Mac's language is English, such text is translated into the next preferred language. The model detects the language. The limit is 10,000 characters per request.
+- Summaries are written in the Mac's language, whatever the language of the original. The limit is 50,000 characters per request.
+- Requests go directly to `muse-ember-1.1` on OpenCode Go, with no tools provided. The result is shown as it arrives and can't be copied or used as a replacement until it is complete. Requests time out after 60 seconds. If a response is cut off partway, only the reason is shown.
+- The selection is read through Accessibility. If that fails, Capeshift sends ⌘C and then restores the clipboard. Copies made during this time are not recorded in history. The ⌘C fallback doesn't support keyboard layouts where C isn't in its QWERTY position.
+- Closing the panel or clicking elsewhere cancels the request. Replacing pastes the text the same way as a snippet, but doesn't expand placeholders.
+- Summaries are shown with headings, lists, and bold text formatted; copying and replacing use the Markdown as is. Translations are shown with any symbols unchanged. Part of the text can be selected and copied with ⌘C, without formatting.
+
+### Summarizing pages
+
+- Capeshift waits for the Raycast Companion extension in Chrome or Safari to connect to `127.0.0.1:7266`. Raycast itself uses 7265, so both can run at the same time. Capeshift listens only while the setting is on.
+- Connections are closed unless the `Origin` is that of the Chrome Web Store version or a Safari extension. Safari extension IDs differ on each Mac, so this one can't be told apart from other Safari extensions. The most such an extension could do is return fake page text, because Capeshift only sends requests. Network framework reports even rejected connections as `ready`, so a marker added to the acceptance response is used to tell them apart.
+- If Chrome or Safari is frontmost, the visible tab of that browser is read. If that browser isn't connected, Capeshift says so instead of falling back to another browser. If another app is frontmost, the most recently used browser is read. If several profiles of the same browser are connected, the most recently used one is chosen. If that one disconnects and the choice is no longer clear, Capeshift asks the user to switch tabs. Reading times out after 12 seconds.
+- Only the first 100,000 characters are summarized. If the page is longer, the result says so.
+- The protocol is not public (checked against 2.0.3). An extension update may break this feature.
+
+### Importing from Raycast
+
+- Existing settings are kept. Keys already in use, apps not on this Mac, and Quicklinks that can't be converted are skipped, with the reason shown.
+- The password and anything not imported are not saved.
+
+### Events and links
+
+- All-day, canceled, and declined events are excluded. The join dialog doesn't take keyboard focus, and it also appears after waking from sleep if the event started no more than 5 minutes ago.
+- Link rules are checked from top to bottom, and the first match is used. A rule that specifies both a URL and an app applies only when both match. If the source app of a link is unknown, rules that specify an app don't apply.
+- Links clicked inside a browser page are not handled.
+- On macOS 27 and later, reading Chrome profile names and photos requires turning on Google Chrome under Capeshift in Privacy & Security → Files & Folders. The entry appears after Browsers has been opened and access has been denied once.
+
+### Privacy
+
+- Features that record or monitor are off by default. If a permission is denied, only the feature that needs it is disabled.
+- Key sequences, search text, images, recognized text, and the contents of the clipboard and snippets are never logged.
+- The selection or page text is sent to OpenCode Go only when a translation or summary is run. The provider keeps it for 30 days. The API key is stored in the keychain and is never included in settings, logs, or sync.
+- When adding anything that sends data externally, show the destination and what will be sent before it runs.
+
+## Saving settings
+
+Each feature's settings are saved atomically as JSON in `~/Library/Application Support/Capeshift/`. Corrupt settings and unsupported versions are never overwritten.
+
+| File | Contents | Sync |
+|---|---|---|
+| `search.json` | Web search, switching to English input on open | On by default |
+| `shortcuts.json` | Keys for commands, apps, and Apple shortcuts | On by default, except Apple shortcuts |
+| `snippets.json` | Snippets, excluded apps, whether automatic expansion is on | Optional, except the on/off state |
+| `quicklinks.json` | Links | Optional |
+| `remaps.json` | Key remapping rules and whether remapping is on | Optional, except the on/off state |
+| `browsers.json` | Rules, where links open, chooser items, profiles | Optional, except the profile list and photos |
+| `disabled.json` | Turned-off apps and commands | No |
+| `layer.json` | Whether the F18 layer is on | No |
+| `history.json` | Whether history is on, retention period, excluded apps | No |
+| `calendar.json` | Event display settings | No |
+| `rates.json` | Exchange rates | No |
+| `assistant.json` | Whether translating and summarizing the selection is on | No |
+| `pages.json` | Whether reading pages is on | No |
+| `sync-state.json` | Sync folder, device ID, base version, pending changes | No |
+| `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |
+| `Backups/settings.json` | Shared settings from before each of the last 5 applies | No |
+
+Usage counts are kept in UserDefaults, and launch at login is kept in macOS login items.
+
+## Syncing between Macs
+
+Settings are shared between Macs belonging to the same person through a dedicated folder in iCloud Drive or Dropbox. File transfer is left to those services. Sync is off by default.
+
+### Usage and checks
+
+- Create the folder on the first Mac, then connect the other Macs to it. If required files are missing when connecting, Capeshift checks again every 15 seconds. An empty folder or files that haven't downloaded yet are never treated as a new setup.
+- Newer changes are applied automatically after validation. If settings differ on the first connection, or if there is a conflict, they are not merged; Capeshift asks whether to use the folder or this Mac. Settings can't be used until a choice is made. Not Now cancels the connection if it is the first one; otherwise it postpones the choice until Settings is next opened.
+- Once connected, Capeshift checks on change notifications, on waking from sleep, when Settings is shown, on Check Now, and every 60 seconds.
+- Disconnecting leaves the settings and the files in the folder in place.
+- Items that are turned off are neither sent nor received, and their content in the folder is carried forward.
+- The files are plain text. Anyone who can write to the folder can change the settings, so don't put it in a shared folder.
+
+### Format
+
+```text
+<selected folder>/Capeshift/
+  manifest.json              Format version and group UUID
+  devices/<device UUID>.json Each Mac atomically updates only its own file
+```
+
+Each device file holds one copy of the latest version of all settings. UUIDs are shortened here for illustration.
+
+```json
+{
+  "version": 2,
+  "group": "group-1",
+  "writer": "mac-a",
+  "sections": ["search", "shortcuts", "quicklinks"],
+  "changes": { "search": { "mac-a": 1 }, "shortcuts": { "mac-a": 3, "mac-b": 2 }, "quicklinks": { "mac-a": 4, "mac-b": 2 } },
+  "clock": { "mac-a": 4, "mac-b": 2 },
+  "search": { "mode": "always", "engine": "google", "keywords": { "google": "g", "youtube": "yt", "duckduckgo": "ddg" }, "startInEnglish": false },
+  "shortcuts": { "command:palette.open": { "key": 49, "modifiers": 2048 }, "app:com.hnc.Discord": { "key": 22, "modifiers": 4096 } },
+  "features": { "quicklinks": { "links": [] } }
+}
+```
+
+- `sections` lists the items that the writing Mac syncs. Other items are only passed along as received.
+- `clock` is the number of updates per device. A Mac adds 1 to its own value only when it makes a local change; receiving a change doesn't cause a write.
+- `changes` holds, for each item, the `clock` at its last change. It is used to choose which content to carry forward for items that aren't synced.
+- Version 1 has no `sections`, `changes`, or `features`. It can still be read. App versions that support only version 1 reject version 2, so they don't erase the newer items.
+- Each file can be up to 10 MB.
+
+### Detecting conflicts
+
+- A version is newer if every `clock` value is at least as large as in the other versions and at least one is larger. If that doesn't settle it, as with (4, 2) and (3, 3), it is a conflict. The Mac where the choice is made then takes the maximum of each value and adds 1 to its own. The system time, modification dates, and arrival order are never used to decide.
+- If only versions older than the known one arrive, settings are not rolled back.
+- Automatic processing stops if content differs under the same `clock`, if there is a conflicted copy, or if a known file has disappeared. Deleting files from the folder is not treated as resetting the settings.
+- To resolve a conflicted copy, use Finder to keep both files somewhere else, put the correct file back, and then press Check Now.
+
+### Applying changes
+
+- All items are validated before anything is applied. Invalid content and content from future versions is neither applied nor overwritten. Applying waits while something is being edited or a key is being recorded.
+- Recovery data is saved first, then all items are applied together. If that fails, the changes are rolled back; if it is interrupted, the previous settings are restored at the next startup.
+- Shortcuts identify apps by Bundle ID, and each Mac resolves them to paths with its own index. Apps that aren't installed and unsupported commands are kept pending and not removed from the shared settings. Apps are never launched from a path in the synced data.
+- Keys are matched by physical position first. Older versions can't read keys that include the arrow keys, Return, or Delete, so update every Mac before assigning them.
+- Chrome profiles are matched by display name. If there is no profile with the same name, the name is kept and links open in the default destination.
+- If the home volume changes, a new device ID is issued.

@@ -1,0 +1,4 @@
+// Ad hoc by default. Local.xcconfig (not committed) can name a certificate on this Mac.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+#include? "Local.xcconfig"

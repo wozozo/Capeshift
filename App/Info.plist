@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIconFile</key>
+    <string>Capeshift.icns</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLName</key>
+            <string>Web site URL</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>http</string>
+                <string>https</string>
+            </array>
+        </dict>
+    </array>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Capeshift switches the appearance, restarts, shuts down, or logs out of your Mac, and empties the Trash when you ask.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Capeshift reads your calendars to show your next event and help you join meetings. It never changes your events.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Capeshift captures the area you select to take screenshots or recognize text.</string>
+</dict>
+</plist>

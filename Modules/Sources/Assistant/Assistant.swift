@@ -1,0 +1,144 @@
+import CommandAPI
+import Foundation
+
+public struct AssistantPreferences: Codable, Equatable, Sendable {
+    public var enabled = false
+    public init() {}
+}
+
+/// Translates and summarizes text with a model of OpenCode Go.
+@MainActor public final class Assistant: ObservableObject {
+    /// Called with all the text so far, each time more of it arrives.
+    public typealias Partial = @MainActor (String) -> Void
+    /// The lines of the response and its HTTP status.
+    typealias Send = (URLRequest) async throws -> (AsyncThrowingStream<String, Error>, Int)
+
+    @Published public private(set) var preferences: AssistantPreferences
+    private let issue: String?
+    private let key: APIKey
+    private let send: Send
+    private let save: (AssistantPreferences) throws -> Void
+
+    /// Pass nil and the reason if the settings can’t be read, so they are never overwritten.
+    public convenience init(
+        _ preferences: AssistantPreferences?, issue: String? = nil,
+        save: @escaping (AssistantPreferences) throws -> Void
+    ) {
+        // Keeps neither a cache nor cookies.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 60
+        let session = URLSession(configuration: configuration)
+        self.init(
+            preferences, issue: issue, key: .keychain,
+            send: { try await Self.stream($0, in: session) }, save: save)
+    }
+
+    init(
+        _ preferences: AssistantPreferences?, issue: String?, key: APIKey,
+        send: @escaping Send,
+        save: @escaping (AssistantPreferences) throws -> Void
+    ) {
+        self.preferences = preferences ?? AssistantPreferences()
+        self.issue = preferences == nil ? issue ?? "Couldn’t read the settings." : nil
+        self.key = key
+        self.send = send
+        self.save = save
+    }
+
+    static func stream(
+        _ request: URLRequest, in session: URLSession
+    ) async throws -> (AsyncThrowingStream<String, Error>, Int) {
+        let (bytes, response) = try await session.bytes(for: request)
+        return (lines(of: bytes), (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// Splits at line feeds only. `AsyncLineSequence` also splits at characters that JSON may contain, such as U+2028.
+    nonisolated static func lines<Bytes: AsyncSequence & Sendable>(
+        of bytes: Bytes
+    ) -> AsyncThrowingStream<String, Error> where Bytes.Element == UInt8 {
+        AsyncThrowingStream { stream in
+            let task = Task {
+                do {
+                    var line = [UInt8]()
+                    func end() {
+                        if line.last == UInt8(ascii: "\r") { line.removeLast() }
+                        stream.yield(String(decoding: line, as: UTF8.self))
+                        line = []
+                    }
+                    for try await byte in bytes {
+                        if byte == UInt8(ascii: "\n") { end() } else { line.append(byte) }
+                    }
+                    if !line.isEmpty { end() }
+                    stream.finish()
+                } catch { stream.finish(throwing: error) }
+            }
+            stream.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    public func update(_ preferences: AssistantPreferences) throws {
+        if let issue { throw Failure.message(issue) }
+        try save(preferences)
+        self.preferences = preferences
+    }
+
+    func hasKey() throws -> Bool { try key.read() != nil }
+
+    func setKey(_ value: String) throws {
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw Failure.message("Enter an API key.") }
+        try key.write(value)
+    }
+
+    func removeKey() throws { try key.write(nil) }
+
+    /// Keeps the whitespace around the text, so that the translation can take its place.
+    public func translate(_ text: String, partial: Partial = { _ in }) async throws -> String {
+        let reply = try await answer(
+            text, limit: 10_000, prompt: translationPrompt(languages: Locale.preferredLanguages), partial: partial)
+        return text.prefix(while: \.isWhitespace) + reply + String(text.reversed().prefix(while: \.isWhitespace).reversed())
+    }
+
+    public func summarize(_ text: String, partial: Partial = { _ in }) async throws -> String {
+        try await answer(
+            text, limit: 50_000, prompt: summaryPrompt(languages: Locale.preferredLanguages), partial: partial)
+    }
+
+    /// Summarizes the start of a page that is too long, and says so.
+    public func summarizePage(_ page: String, partial: Partial = { _ in }) async throws -> String {
+        let limit = 100_000
+        let start = String(page.prefix(limit))
+        let summary = try await answer(
+            start, limit: limit, prompt: pagePrompt(languages: Locale.preferredLanguages), partial: partial)
+        return start.count < page.count ? summary + "\n\n(First 100,000 characters only)" : summary
+    }
+
+    private func answer(_ text: String, limit: Int, prompt: String, partial: Partial) async throws -> String {
+        guard !text.allSatisfy(\.isWhitespace) else { throw Failure.message("Select some text first.") }
+        guard text.count <= limit else {
+            let limit = limit.formatted(.number.locale(Locale(identifier: "en_US")))
+            throw Failure.message("Select up to \(limit) characters.")
+        }
+        guard let key = try key.read() else { throw Failure.message("Enter your OpenCode Go API key in Settings.") }
+        do {
+            let (lines, status) = try await send(ModelRequest.make(text, prompt: prompt, key: key))
+            guard status == 200 else {
+                var body = ""
+                for try await line in lines { body += line + "\n" }
+                throw ModelRequest.failure(body, status: status)
+            }
+            var reply = ModelReply()
+            for try await line in lines where try reply.add(line) { partial(reply.text) }
+            // A cancelled stream ends without an error.
+            try Task.checkCancellation()
+            return try reply.finished()
+        } catch let error as URLError {
+            switch error.code {
+            case .cancelled: throw CancellationError()
+            case .timedOut: throw Failure.message("The answer took too long.")
+            default: throw error
+            }
+        }
+    }
+}
