@@ -1298,6 +1298,19 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(answerText(part, markdown: true, partial: true).string, shown, part)
         }
         XCTAssertEqual(answerText("2 ** 3", markdown: true).string, "2 ** 3")
+        // コードは字下げ、空行、記号を保つ
+        let code = answerText("例\n\n```swift\nif a {\n    b * c\n\n}\n```\n\n**終わり**", markdown: true)
+        XCTAssertEqual(code.string, "例\nif a {\n    b * c\n\n}\n終わり")
+        let place = (code.string as NSString).range(of: "b * c").location
+        let codeFont = try XCTUnwrap(code.attribute(.font, at: place, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(codeFont.isFixedPitch)
+        for (part, shown) in [
+            ("a\n``", "a"), ("a\n```sw", "a"), ("```\n    b", "    b"), ("```\nb\n``", "b"), ("本文は**\n", "本文は"),
+        ] {
+            XCTAssertEqual(answerText(part, markdown: true, partial: true).string, shown, part)
+        }
+        // 長い囲みの中の短い囲みは本文として残す
+        XCTAssertEqual(answerText("````\n```\n````", markdown: true).string, "```")
         func makeModel(replaces: Bool = true, automatic: Bool = false, _ load: @escaping () async throws -> String) -> AnswerModel {
             AnswerModel(
                 AnswerActions(

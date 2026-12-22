@@ -1,13 +1,38 @@
 import AppKit
 
-/// The answer in a size for reading. `markdown` applies headings, lists and inline styles, and leaves other text alone.
+/// The answer in a size for reading. `markdown` applies headings, lists, code blocks and inline styles, and leaves other
+/// text alone.
 /// `partial` text is still arriving, so markup that isn’t complete at its end is hidden.
 func answerText(_ text: String, markdown: Bool, partial: Bool = false) -> NSAttributedString {
     guard markdown else { return paragraph(NSAttributedString(string: text, attributes: style(size: 15))) }
     let result = NSMutableAttributedString()
-    let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-    for (index, line) in lines.enumerated() {
-        let line = partial && index == lines.count - 1 ? closed(line) : line
+    let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    let last = lines.lastIndex { !$0.allSatisfy(\.isWhitespace) }
+    var fence: String?
+    var code = [Substring]()
+    func endCode() {
+        if !code.isEmpty {
+            if result.length > 0 { result.append(NSAttributedString(string: "\n")) }
+            result.append(block(code))
+        }
+        fence = nil
+        code = []
+    }
+    for (index, source) in lines.enumerated() {
+        let trimmed = source.trimmingCharacters(in: .whitespaces)
+        if let open = fence {
+            if trimmed.hasPrefix(open), trimmed.allSatisfy({ $0 == open.first }) {
+                endCode()
+            } else if !(partial && index == last && !trimmed.isEmpty && open.hasPrefix(trimmed)) {
+                code.append(source)
+            }
+            continue
+        }
+        if let start = trimmed.prefixMatch(of: #/`{3,}(?=[^`]*$)|~{3,}/#) {
+            fence = String(start.output)
+            continue
+        }
+        let line = partial && index == last ? closed(trimmed) : trimmed
         guard !line.isEmpty else { continue }
         if result.length > 0 { result.append(NSAttributedString(string: "\n")) }
         if let heading = line.prefixMatch(of: #/(\#{1,6})\s+/#) {
@@ -25,12 +50,28 @@ func answerText(_ text: String, markdown: Bool, partial: Bool = false) -> NSAttr
             result.append(paragraph(inline(line[...], size: 15), after: 14))
         }
     }
+    endCode()
+    return result
+}
+
+/// The lines of a code block as they are, with space only after the last one.
+private func block(_ lines: [Substring]) -> NSAttributedString {
+    func text(_ lines: ArraySlice<Substring>, _ end: String) -> NSAttributedString {
+        NSAttributedString(
+            string: lines.joined(separator: "\n") + end,
+            attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .regular), .foregroundColor: NSColor.labelColor,
+            ])
+    }
+    let result = NSMutableAttributedString()
+    if lines.count > 1 { result.append(paragraph(text(lines.dropLast(), "\n"))) }
+    result.append(paragraph(text(lines.suffix(1), ""), after: 14))
     return result
 }
 
 /// Completes the markup of a line that has only partly arrived.
 private func closed(_ line: String) -> String {
-    if line.wholeMatch(of: #/[\#\-*•]+/#) != nil { return "" }
+    if line.wholeMatch(of: #/[\#\-*•`~]+/#) != nil { return "" }
     guard line.components(separatedBy: "**").count.isMultiple(of: 2) else { return line }
     return line.hasSuffix("**") ? String(line.dropLast(2)) : line + "**"
 }
