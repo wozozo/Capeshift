@@ -28,6 +28,8 @@ public struct AnswerActions {
     private let invocation: Invocation
     /// Whether the answer can take the place of the selected text.
     let replaces: Bool
+    /// Whether it does so as soon as it is complete, without a key.
+    private let automatic: Bool
     /// Whether the answer is shown with its Markdown applied. Copying keeps the Markdown.
     let markdown: Bool
     private let load: Load
@@ -36,13 +38,15 @@ public struct AnswerActions {
     private var closed = false
 
     init(
-        _ actions: AnswerActions, invocation: Invocation, replaces: Bool, markdown: Bool,
+        _ actions: AnswerActions, invocation: Invocation, replaces: Bool, automatic: Bool = false,
+        markdown: Bool,
         load: @escaping Load,
         close: @escaping () -> Void
     ) {
         self.actions = actions
         self.invocation = invocation
         self.replaces = replaces
+        self.automatic = automatic
         self.markdown = markdown
         self.load = load
         self.close = close
@@ -62,7 +66,9 @@ public struct AnswerActions {
         self.task = nil
         guard !closed else { return }
         switch result {
-        case .success(let text): state = .done(text)
+        case .success(let text):
+            state = .done(text)
+            if automatic { handle(.replace) }
         case .failure(let error): state = .failed(error.localizedDescription)
         }
     }

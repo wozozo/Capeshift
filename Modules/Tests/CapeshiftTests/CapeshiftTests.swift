@@ -1298,12 +1298,12 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(answerText(part, markdown: true, partial: true).string, shown, part)
         }
         XCTAssertEqual(answerText("2 ** 3", markdown: true).string, "2 ** 3")
-        func makeModel(replaces: Bool = true, _ load: @escaping () async throws -> String) -> AnswerModel {
+        func makeModel(replaces: Bool = true, automatic: Bool = false, _ load: @escaping () async throws -> String) -> AnswerModel {
             AnswerModel(
                 AnswerActions(
                     copy: { log.append("copy " + $0) }, replace: { text, _ in log.append("replace " + text) },
                     settings: {}),
-                invocation: context, replaces: replaces, markdown: false, load: { _ in try await load() }, close: { log.append("close") })
+                invocation: context, replaces: replaces, automatic: automatic, markdown: false, load: { _ in try await load() }, close: { log.append("close") })
         }
         for (key, result) in [(AnswerModel.Key.copy, "copy 訳文"), (.replace, "replace 訳文")] {
             log = []
@@ -1327,6 +1327,33 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(model.state, .failed("No"))
         model.handle(.copy)
         model.handle(.cancel)
+        XCTAssertEqual(log, ["close"])
+        // 自動の置き換えは、完成した回答だけで行う
+        log = []
+        model = makeModel(automatic: true) { "訳文" }
+        await model.start()
+        XCTAssertEqual(log, ["close", "replace 訳文"])
+        log = []
+        model = makeModel(automatic: true) { throw Failure.message("No") }
+        await model.start()
+        XCTAssertEqual(model.state, .failed("No"))
+        XCTAssertEqual(log, [])
+        var late: CheckedContinuation<String, Error>?
+        var arrive: ((String) -> Void)!
+        model = AnswerModel(
+            AnswerActions(copy: { _ in }, replace: { text, _ in log.append("replace " + text) }, settings: {}),
+            invocation: context, replaces: true, automatic: true, markdown: false,
+            load: { partial in
+                arrive = partial
+                return try await withCheckedThrowingContinuation { late = $0 }
+            }, close: { log.append("close") })
+        let abandoned = Task { [model] in await model.start() }
+        while late == nil { await Task.yield() }
+        arrive("途")
+        XCTAssertEqual(log, [])
+        model.handle(.cancel)
+        late?.resume(returning: "途中と最後")
+        await abandoned.value
         XCTAssertEqual(log, ["close"])
         var show: ((String) -> Void)!
         var finish: CheckedContinuation<String, Error>?

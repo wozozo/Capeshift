@@ -14,14 +14,16 @@ import SwiftUI
     public init(_ actions: AnswerActions) { self.actions = actions }
 
     /// `loading` is shown until the first part of the answer arrives. Closing the panel cancels it. `replaces` offers to put the answer in
-    /// place of the selected text. `markdown` applies the Markdown in the answer, in a higher panel.
+    /// place of the selected text, and `automatic` does so without asking once it is complete. `markdown` applies the Markdown in the answer, in a higher panel.
     public func show(
-        _ invocation: Invocation, title: String, loading: String, replaces: Bool, markdown: Bool,
-        load: @escaping Load
+        _ invocation: Invocation, title: String, loading: String, replaces: Bool, automatic: Bool = false,
+        markdown: Bool, load: @escaping Load
     ) {
         hide()
         guard let window = KeyPanel.make(on: invocation.display, height: markdown ? KeyPanel.height : 300) else { return }
-        let model = AnswerModel(actions, invocation: invocation, replaces: replaces, markdown: markdown, load: load) { [weak self] in self?.hide() }
+        let model = AnswerModel(
+            actions, invocation: invocation, replaces: replaces, automatic: automatic, markdown: markdown, load: load
+        ) { [weak self] in self?.hide() }
         window.delegate = self
         window.openSettings = { model.finish { $0.settings() } }
         window.onKey = { event in
