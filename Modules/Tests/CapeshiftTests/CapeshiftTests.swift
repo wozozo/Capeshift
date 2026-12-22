@@ -1146,6 +1146,34 @@ final class CapeshiftTests: XCTestCase {
         _ = try await assistant.summarizePage("x")
         XCTAssertEqual(try lastBody()["model"] as? String, "b")
 
+        var reply: Result<(String, Int), Error> = .success((catalogBody, 200))
+        let listing = makeAssistant {
+            sent.append($0)
+            let (body, status) = try reply.get()
+            return (lines(body), status)
+        }
+        await listing.refreshModels()
+        XCTAssertEqual(listing.catalog, catalog)
+        XCTAssertNil(listing.catalogIssue)
+        XCTAssertEqual(sent.last?.url?.absoluteString, "https://opencode.ai/inference/go/openai/v1/models")
+        XCTAssertEqual(sent.last?.httpMethod, "GET")
+        XCTAssertNil(sent.last?.value(forHTTPHeaderField: "Authorization"))
+        // 読み直しに失敗しても、前の一覧を残す
+        reply = .failure(URLError(.notConnectedToInternet))
+        await listing.refreshModels()
+        XCTAssertEqual(listing.catalog, catalog)
+        XCTAssertNotNil(listing.catalogIssue)
+        for (next, issue) in [
+            (.success(("<html>", 502)), "OpenCode Go didn’t return the list of models."),
+            // 設定を閉じて中断しても、エラーにはしない
+            (.failure(URLError(.cancelled)), "OpenCode Go didn’t return the list of models."),
+            (.success((catalogBody, 200)), nil),
+        ] as [(Result<(String, Int), Error>, String?)] {
+            reply = next
+            await listing.refreshModels()
+            XCTAssertEqual(listing.catalogIssue, issue)
+        }
+
         var on = AssistantPreferences()
         on.enabled = true
         let failing = makeAssistant(save: { _ in throw Failure.invalid }, send: { _ in throw Failure.invalid })

@@ -28,6 +28,11 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     typealias Send = (URLRequest) async throws -> (AsyncThrowingStream<String, Error>, Int)
 
     @Published public private(set) var preferences: AssistantPreferences
+    /// The models to choose from. Nil until they are read.
+    @Published private(set) var catalog: [ModelInfo]?
+    /// Why the last attempt to read the models failed.
+    @Published private(set) var catalogIssue: String?
+    private var readingModels = false
     private let issue: String?
     private let key: APIKey
     private let send: Send
@@ -107,6 +112,25 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     }
 
     func removeKey() throws { try key.write(nil) }
+
+    /// Keeps the previous models if they can’t be read. Does nothing while another refresh is running.
+    func refreshModels() async {
+        guard !readingModels else { return }
+        readingModels = true
+        defer { readingModels = false }
+        do {
+            let (lines, status) = try await send(ModelRequest.models())
+            guard status == 200 else { throw Failure.message("OpenCode Go didn’t return the list of models.") }
+            var body = ""
+            for try await line in lines { body += line + "\n" }
+            // A cancelled stream ends without an error.
+            try Task.checkCancellation()
+            catalog = try ModelInfo.parse(Data(body.utf8))
+            catalogIssue = nil
+        } catch is CancellationError {
+        } catch URLError.cancelled {
+        } catch { catalogIssue = error.localizedDescription }
+    }
 
     /// Keeps the whitespace around the text, so that the translation can take its place.
     public func translate(_ text: String, partial: Partial = { _ in }) async throws -> String {

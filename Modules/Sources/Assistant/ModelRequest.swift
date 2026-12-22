@@ -1,7 +1,7 @@
 import CommandAPI
 import Foundation
 
-/// One question to a model that OpenCode Go serves.
+/// Requests to OpenCode Go.
 enum ModelRequest {
     private struct Body: Encodable {
         struct Message: Encodable {
@@ -16,24 +16,32 @@ enum ModelRequest {
         let messages: [Message]
     }
 
+    /// Asks which models there are. This needs no key.
+    static func models() throws -> URLRequest { try request("models") }
+
+    /// One question to a model.
     static func make(_ text: String, prompt: String, key: String, model: ModelChoice) throws -> URLRequest {
-        guard let url = URL(string: "https://opencode.ai/inference/go/openai/v1/chat/completions") else {
-            throw Failure.invalid
-        }
-        var request = URLRequest(url: url)
+        var request = try request("chat/completions")
         request.httpMethod = "POST"
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // Go refuses requests without the ID of a conversation, and asks apps to identify themselves.
+        // Go refuses questions without the ID of a conversation.
         request.setValue(UUID().uuidString, forHTTPHeaderField: "x-opencode-session")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        request.setValue("Capeshift/" + version, forHTTPHeaderField: "User-Agent")
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         request.httpBody = try encoder.encode(
             Body(
                 model: model.id, reasoningEffort: model.effort,
                 messages: [.init(role: "system", content: prompt), .init(role: "user", content: text)]))
+        return request
+    }
+
+    private static func request(_ path: String) throws -> URLRequest {
+        guard let url = URL(string: "https://opencode.ai/inference/go/openai/v1/" + path) else { throw Failure.invalid }
+        var request = URLRequest(url: url)
+        // Go asks apps to identify themselves.
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        request.setValue("Capeshift/" + version, forHTTPHeaderField: "User-Agent")
         return request
     }
 
