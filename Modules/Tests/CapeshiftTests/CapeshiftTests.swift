@@ -1167,11 +1167,14 @@ final class CapeshiftTests: XCTestCase {
             (.success(("<html>", 502)), "OpenCode Go didn’t return the list of models."),
             // 設定を閉じて中断しても、エラーにはしない
             (.failure(URLError(.cancelled)), "OpenCode Go didn’t return the list of models."),
+            // 使えるモデルが一つも読めないなら、形式が変わったとみなす
+            (.success((#"{"data":[{"id":"a"}]}"#, 200)), "Couldn’t read the list of models."),
             (.success((catalogBody, 200)), nil),
         ] as [(Result<(String, Int), Error>, String?)] {
             reply = next
             await listing.refreshModels()
             XCTAssertEqual(listing.catalogIssue, issue)
+            XCTAssertEqual(listing.catalog, catalog)
         }
 
         XCTAssertEqual(

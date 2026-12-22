@@ -165,7 +165,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 - Features that record or monitor are off by default. If a permission is denied, only the feature that needs it is disabled.
 - Key sequences, search text, images, recognized text, and the contents of the clipboard and snippets are never logged.
-- The selection or page text is sent to OpenCode Go only when a translation or summary is run. The provider keeps it for 30 days. The API key is stored in the keychain and is never included in settings, logs, or sync.
+- The selection or page text is sent to OpenCode Go only when a translation, summary, or AI command is run. How long the provider keeps it, and whether it may train on it, depends on the chosen model. The API key is stored in the keychain and is never included in settings, logs, or sync.
 - When adding anything that sends data externally, show the destination and what will be sent before it runs.
 
 ## Saving settings

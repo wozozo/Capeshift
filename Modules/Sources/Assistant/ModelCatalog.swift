@@ -14,10 +14,11 @@ struct ModelInfo: Equatable, Identifiable, Sendable {
 
     /// Reads the list, without the models that aren’t for text and those that can’t be read.
     static func parse(_ data: Data) throws -> [ModelInfo] {
-        guard let list = try? JSONDecoder().decode(ModelList.self, from: data) else {
-            throw Failure.message("Couldn’t read the list of models.")
-        }
-        return list.data.compactMap(\.model).filter { $0.type == "chat" }.map {
+        let list = try? JSONDecoder().decode(ModelList.self, from: data)
+        let models = (list?.data ?? []).compactMap(\.model).filter { $0.type == "chat" }
+        // An empty list would make every saved model look unavailable.
+        guard !models.isEmpty else { throw Failure.message("Couldn’t read the list of models.") }
+        return models.map {
             ModelInfo(
                 id: $0.id, name: $0.name, efforts: $0.capabilities?.reasoning?.effort ?? [], trains: $0.go?.training,
                 zdr: $0.go?.zdr)

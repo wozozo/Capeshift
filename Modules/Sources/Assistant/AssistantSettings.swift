@@ -28,6 +28,11 @@ public struct AssistantSettings: View {
             }
             // On one row, because a modifier on the section would run for each row.
             .task { await assistant.refreshModels() }
+            // The result was for the previous model.
+            .onChange(of: checkedModel) {
+                check = nil
+                error = nil
+            }
             LabeledContent("API Key") {
                 if saved {
                     Text("Saved in Keychain").foregroundStyle(.secondary)
@@ -120,14 +125,20 @@ public struct AssistantSettings: View {
         } catch { self.error = error.localizedDescription }
     }
 
+    /// The model that the connection is checked with.
+    private var checkedModel: ModelChoice { assistant.preferences.model(for: .translate) }
+
     private func checkConnection() {
+        let model = checkedModel
         check = .running
         error = nil
         Task {
             do {
                 _ = try await assistant.translate("Good morning.")
+                guard model == checkedModel else { return }
                 check = .passed
             } catch {
+                guard model == checkedModel else { return }
                 check = nil
                 self.error = error.localizedDescription
             }
