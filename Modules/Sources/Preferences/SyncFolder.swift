@@ -4,7 +4,7 @@ import Foundation
 /// The settings that each Mac chooses to sync. A missing section is one that isn’t synced.
 public struct SyncProfile: Codable, Equatable, Sendable {
     public enum Section: String, Codable, CodingKeyRepresentable, CaseIterable, Sendable {
-        case search, shortcuts, snippets, quicklinks, remaps, browsers
+        case search, shortcuts, snippets, quicklinks, remaps, browsers, assistant
 
         /// The ones without personal text, which the first version always synced.
         static let initial: Set<Section> = [.search, .shortcuts]

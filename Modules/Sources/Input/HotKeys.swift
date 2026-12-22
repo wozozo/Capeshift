@@ -271,7 +271,7 @@ public struct Shortcut: Codable, Equatable {
         bindings.keys.filter { Self.isAppleShortcut($0) && lookup[$0] == nil }.sorted()
     }
 
-    /// These are missing only if the saved commands can’t be read, since deleting one frees its key.
+    /// Deleting a command frees its key. These belong to commands that can’t be read or that another Mac didn’t share.
     var missingAICommands: [String] {
         bindings.keys.filter { Self.isAICommand($0) && lookup[$0] == nil }.sorted()
     }

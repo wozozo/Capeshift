@@ -139,7 +139,6 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Code blocks are shown as they are, in a fixed-width font. Tables and nested lists aren't formatted.
 - One registered command, `ai.run`, runs all of them and takes the ID as its value. They appear in the palette only while searching, and not in the menu bar. Renaming one keeps its key.
 - Deleting a command frees its key first, unlike a deleted Apple shortcut. If the commands can't be read, their keys stay reserved.
-- Neither the commands nor their keys are synced.
 
 ### Summarizing pages
 
@@ -185,8 +184,8 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `history.json` | Whether history is on, retention period, excluded apps | No |
 | `calendar.json` | Event display settings | No |
 | `rates.json` | Exchange rates | No |
-| `assistant.json` | Whether AI commands for selected text are on, the default model, the models of the built-in commands | No |
-| `ai-commands.json` | The user's AI commands | No |
+| `assistant.json` | Whether AI commands for selected text are on, the default model, the models of the built-in commands | Optional, except the on/off state |
+| `ai-commands.json` | The user's AI commands | Optional |
 | `pages.json` | Whether reading pages is on | No |
 | `sync-state.json` | Sync folder, device ID, base version, pending changes | No |
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |
@@ -250,5 +249,7 @@ Each device file holds one copy of the latest version of all settings. UUIDs are
 - Recovery data is saved first, then all items are applied together. If that fails, the changes are rolled back; if it is interrupted, the previous settings are restored at the next startup.
 - Shortcuts identify apps by Bundle ID, and each Mac resolves them to paths with its own index. Apps that aren't installed and unsupported commands are kept pending and not removed from the shared settings. Apps are never launched from a path in the synced data.
 - Keys are matched by physical position first. Older versions can't read keys that include the arrow keys, Return, or Delete, so update every Mac before assigning them.
+- The keys of AI commands are part of the shortcuts, as `command:ai.<UUID>`, and don't depend on whether the command is on this Mac. If a Mac syncs shortcuts but not AI commands, their keys are listed as unavailable there. Versions without AI commands keep these keys as reserved.
+- Syncing AI commands covers the models and the prompts. The API key and the switches for sending text stay on each Mac. Once a Mac turns this item on, versions that don't know it can't read its file and pause syncing until they are updated.
 - Chrome profiles are matched by display name. If there is no profile with the same name, the name is kept and links open in the default destination.
 - If the home volume changes, a new device ID is issued.

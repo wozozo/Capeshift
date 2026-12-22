@@ -1258,11 +1258,26 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertThrowsError(try library.command(tidy.id.uuidString)) {
             XCTAssertEqual($0 as? Failure, .message("This AI command no longer exists."))
         }
+        // 同期は自分で保存するので、保存できたときだけ値を変える
+        events = []
+        var synced = AICommandPreferences()
+        synced.commands = [tidy]
+        XCTAssertThrowsError(try library.replace(synced) { throw Failure.invalid })
+        XCTAssertEqual(library.preferences.commands, [])
+        try library.replace(synced) { events.append("commit") }
+        XCTAssertEqual(library.preferences, synced)
+        XCTAssertEqual(events, ["commit"])
+        try assistant.replace(AssistantPreferences()) { events.append("commit") }
+        XCTAssertEqual(assistant.preferences, AssistantPreferences())
+        XCTAssertFalse(library.editing)
+        library.draft = tidy
+        XCTAssertTrue(library.editing)
         events = []
         let closed = AICommandLibrary(
             nil, issue: "Unreadable", release: { try record("release " + $0) }, save: { _ in try record("save") })
         XCTAssertThrowsError(try closed.put(tidy)) { XCTAssertEqual($0 as? Failure, .message("Unreadable")) }
         XCTAssertThrowsError(try closed.remove(tidy.id))
+        XCTAssertThrowsError(try closed.replace(synced) { events.append("commit") })
         XCTAssertEqual(events, [])
         // 使えない内容のファイルは読めないものとして扱い、上書きしない
         let id = UUID()
@@ -2774,6 +2789,31 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(try RemapPreferences().applying(remaps.shared).rules, remaps.rules)
         remaps.rules.append(remaps.rules[0])
         XCTAssertThrowsError(try RemapPreferences().applying(remaps.shared))
+        // Whether to send text to a provider is up to each Mac.
+        var assistant = AssistantPreferences(), commands = AICommandPreferences()
+        assistant.enabled = true
+        assistant.defaultModel = ModelChoice(id: "a", name: "A", effort: nil)
+        assistant.models["text.summarize"] = ModelChoice(id: "b", name: "B", effort: "high")
+        commands.commands = [AICommand(name: "Fix", prompt: "Fix it.")]
+        let value = try SyncValue(SharedAssistant(assistant, commands))
+        let (models, prompts) = try value.decode(SharedAssistant.self).applying(to: AssistantPreferences())
+        XCTAssertFalse(models.enabled)
+        XCTAssertEqual(models.defaultModel, assistant.defaultModel)
+        XCTAssertEqual(models.models, assistant.models)
+        XCTAssertEqual(prompts, commands)
+        XCTAssertEqual(
+            try SyncValue(SharedAssistant(assistant, AICommandPreferences())).changes(to: value), "1 added")
+        commands.commands.append(commands.commands[0])
+        XCTAssertThrowsError(try SharedAssistant(assistant, commands).applying(to: assistant))
+        // Versions without AI commands accept their keys, and keep them for the other Macs.
+        let item = prompts.commands[0].candidate.id
+        let key = try XCTUnwrap(AICommand.syncedKeyID(for: item))
+        XCTAssertEqual(key, "command:ai.\(prompts.commands[0].id)")
+        XCTAssertEqual(AICommand.candidateID(forSyncedKey: key), item)
+        XCTAssertNoThrow(try SyncProfile(shortcuts: [key: .init(key: 1, modifiers: 256)]).validate())
+        XCTAssertNil(AICommand.syncedKeyID(for: "shortcut:A"))
+        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:text.translate"))
+        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:ai.x"))
     }
 
     @MainActor func testBrowserRouting() async {

@@ -1,3 +1,4 @@
+import Assistant
 import Browsers
 import Input
 import Preferences
@@ -10,6 +11,8 @@ struct SyncedFeatures {
     var quicklinks = QuicklinkPreferences()
     var remaps = RemapPreferences()
     var browsers = BrowserPreferences()
+    var assistant = AssistantPreferences()
+    var aiCommands = AICommandPreferences()
 }
 
 extension SyncedFeatures {
@@ -20,6 +23,10 @@ extension SyncedFeatures {
         if sections.contains(.quicklinks) { quicklinks = try store.load("quicklinks", default: quicklinks) }
         if sections.contains(.remaps) { remaps = try store.load("remaps", default: remaps) }
         if sections.contains(.browsers) { browsers = try store.load("browsers", default: browsers) }
+        if sections.contains(.assistant) {
+            assistant = try store.load("assistant", default: assistant)
+            aiCommands = try store.load("ai-commands", default: aiCommands)
+        }
     }
 
     /// Replaces what the profile has and keeps the rest, such as whether a feature is on.
@@ -34,6 +41,9 @@ extension SyncedFeatures {
         if let value = values[.browsers] {
             browsers = try browsers.applying(value.decode(BrowserPreferences.Shared.self))
         }
+        if let value = values[.assistant] {
+            (assistant, aiCommands) = try value.decode(SharedAssistant.self).applying(to: assistant)
+        }
     }
 
     func shared(_ sections: Set<SyncProfile.Section>) throws -> SyncProfile {
@@ -42,6 +52,9 @@ extension SyncedFeatures {
         if sections.contains(.quicklinks) { profile.features[.quicklinks] = try SyncValue(quicklinks) }
         if sections.contains(.remaps) { profile.features[.remaps] = try SyncValue(remaps.shared) }
         if sections.contains(.browsers) { profile.features[.browsers] = try SyncValue(browsers.shared) }
+        if sections.contains(.assistant) {
+            profile.features[.assistant] = try SyncValue(SharedAssistant(assistant, aiCommands))
+        }
         return profile
     }
 
@@ -50,5 +63,9 @@ extension SyncedFeatures {
         if sections.contains(.quicklinks) { try store.save(quicklinks, as: "quicklinks") }
         if sections.contains(.remaps) { try store.save(remaps, as: "remaps") }
         if sections.contains(.browsers) { try store.save(browsers, as: "browsers") }
+        if sections.contains(.assistant) {
+            try store.save(assistant, as: "assistant")
+            try store.save(aiCommands, as: "ai-commands")
+        }
     }
 }

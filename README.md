@@ -68,7 +68,7 @@ Searching and opening apps need no permissions. Capeshift asks for the others wh
 - No account is needed, and your history stays on your Mac.
 - Web searches open in your browser only when you run them. Nothing is sent while you type.
 - Exchange rates are fetched from the European Central Bank only when you type a currency conversion. Amounts and input are never sent.
-- Translation, summaries, and your AI commands send the text you selected, or the text of the open page, to the model you choose through OpenCode Go, only when you run it. How long the provider keeps it, and whether it may train on it, [depends on the model](https://opencode.ai/docs/go/#privacy). The default is Muse Ember 1.1, which keeps it for 30 days and doesn’t train on it. Settings shows this for each model and gets the list of models from OpenCode Go when you open the AI page. Your API key is stored in the macOS keychain.
+- Translation, summaries, and your AI commands send the text you selected, or the text of the open page, to the model you choose through OpenCode Go, only when you run it. How long the provider keeps it, and whether it may train on it, [depends on the model](https://opencode.ai/docs/go/#privacy). The default is Muse Ember 1.1, which keeps it for 30 days and doesn’t train on it. Settings shows this for each model and gets the list of models from OpenCode Go when you open the AI page. Your API key is stored in the macOS keychain and never synced.
 - Clipboard history, snippets, the prompts of your AI commands, and synced settings are **not encrypted**. A password that isn't marked as sensitive may be saved in the history.
 
 Settings and history are stored in `~/Library/Application Support/Capeshift/`.

@@ -8,7 +8,7 @@ import Foundation
     @Published var draft: AICommand?
     /// Why the saved commands couldn’t be read. Every change is refused then, so the file is never overwritten.
     public let issue: String?
-    /// Called after each change.
+    /// Called after each change made here, but not after `replace`.
     public var changed: () -> Void = {}
     private let release: (String) throws -> Void
     private let save: (AICommandPreferences) throws -> Void
@@ -24,6 +24,9 @@ import Foundation
         self.release = release
         self.save = save
     }
+
+    /// Whether a command is open in the editor. Replacing the commands then could undo a change when it is saved.
+    public var editing: Bool { draft != nil }
 
     public var candidates: [Candidate] { preferences.commands.map(\.candidate) }
 
@@ -56,6 +59,13 @@ import Foundation
             guard let index = next.commands.firstIndex(where: { $0.id == id }) else { return }
             try release(next.commands.remove(at: index).candidate.id)
         }
+    }
+
+    /// Takes settings that `commit` saves, possibly together with others.
+    public func replace(_ next: AICommandPreferences, commit: () throws -> Void) throws {
+        if let issue { throw Failure.message(issue) }
+        try commit()
+        preferences = next
     }
 
     private func update(_ change: (inout AICommandPreferences) throws -> Void) throws {

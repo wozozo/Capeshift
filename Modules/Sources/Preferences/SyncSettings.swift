@@ -9,6 +9,7 @@ extension SyncProfile.Section {
         case .quicklinks: "Quicklinks"
         case .remaps: "Key remapping"
         case .browsers: "Browser rules"
+        case .assistant: "AI commands and models"
         }
     }
 }
@@ -69,7 +70,7 @@ public struct SyncSettings: View {
                 Toggle(section.title, isOn: Binding(
                     get: { sync.selected.contains(section) }, set: { sync.select(section, $0) }))
             }
-            Text("Synced settings are saved as plain text, including the text of snippets and links. Turn snippet expansion and key remapping on or off on each Mac. Chrome profiles are matched by name.")
+            Text("Synced settings are saved as plain text, including the text of snippets, links, and AI prompts. Turn snippet expansion, key remapping, and AI commands on or off on each Mac. The API key isn’t synced. Chrome profiles are matched by name.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         // The folder being created was described with the current choice.

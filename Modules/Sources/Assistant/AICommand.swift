@@ -38,7 +38,25 @@ public struct AICommand: Codable, Identifiable, Equatable, Sendable {
     var candidate: Candidate {
         let info = Descriptor(
             Self.run.id, name, "sparkles", input: .text, visible: false, allowsShortcut: true, group: "AI Commands")
-        return Candidate(info, value: .text(id.uuidString), id: "ai:\(id)")
+        return Candidate(info, value: .text(id.uuidString), id: Self.candidatePrefix + id.uuidString)
+    }
+
+    private static let candidatePrefix = "ai:"
+    // Versions without AI commands refuse IDs that don’t start like this, but keep a command they don’t know.
+    private static let syncedPrefix = "command:ai."
+
+    /// The ID that Macs share for the key of a command. Nil if the item isn’t an AI command.
+    public static func syncedKeyID(for candidate: String) -> String? {
+        exchange(candidatePrefix, for: syncedPrefix, in: candidate)
+    }
+
+    public static func candidateID(forSyncedKey id: String) -> String? {
+        exchange(syncedPrefix, for: candidatePrefix, in: id)
+    }
+
+    private static func exchange(_ old: String, for new: String, in id: String) -> String? {
+        guard id.hasPrefix(old), let id = UUID(uuidString: String(id.dropFirst(old.count))) else { return nil }
+        return new + id.uuidString
     }
 
     func checkContent() throws {
@@ -62,14 +80,40 @@ public struct AICommandPreferences: Codable, Equatable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         commands = try values.decode([AICommand].self, forKey: .commands)
-        do {
-            guard Set(commands.map(\.id)).count == commands.count else {
-                throw Failure.message("Two AI commands share the same identifier.")
-            }
-            for command in commands { try command.checkContent() }
-        } catch {
+        do { try validate() } catch {
             throw DecodingError.dataCorruptedError(
                 forKey: .commands, in: values, debugDescription: error.localizedDescription)
         }
+    }
+
+    fileprivate func validate() throws {
+        guard Set(commands.map(\.id)).count == commands.count else {
+            throw Failure.message("Two AI commands share the same identifier.")
+        }
+        for command in commands { try command.checkContent() }
+    }
+}
+
+/// What other Macs can use. Each Mac decides whether to send text to a provider, and keeps its own API key.
+public struct SharedAssistant: Codable, Equatable {
+    private let defaultModel: ModelChoice
+    private let models: [String: ModelChoice]
+    private let commands: [AICommand]
+
+    public init(_ assistant: AssistantPreferences, _ commands: AICommandPreferences) {
+        defaultModel = assistant.defaultModel
+        models = assistant.models
+        self.commands = commands.commands
+    }
+
+    public func applying(
+        to assistant: AssistantPreferences
+    ) throws -> (assistant: AssistantPreferences, commands: AICommandPreferences) {
+        var assistant = assistant, next = AICommandPreferences()
+        assistant.defaultModel = defaultModel
+        assistant.models = models
+        next.commands = commands
+        try next.validate()
+        return (assistant, next)
     }
 }

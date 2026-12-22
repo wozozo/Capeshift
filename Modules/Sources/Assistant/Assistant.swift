@@ -103,6 +103,13 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
         self.preferences = preferences
     }
 
+    /// Takes settings that `commit` saves, possibly together with others.
+    public func replace(_ next: AssistantPreferences, commit: () throws -> Void) throws {
+        if let issue { throw Failure.message(issue) }
+        try commit()
+        preferences = next
+    }
+
     func hasKey() throws -> Bool { try key.read() != nil }
 
     func setKey(_ value: String) throws {

@@ -51,11 +51,11 @@ struct CapeshiftApp: App {
             if let search = profile.search { _ = try SearchPreferences(search) }
             for key in (profile.shortcuts ?? [:]).values { _ = try key.shortcut() }
             _ = try SyncedFeatures(profile, over: SyncedFeatures())
-        }, route: { [unowned self] in self.routes[$0] },
+        }, route: { [unowned self] in AICommand.candidateID(forSyncedKey: $0) ?? self.routes[$0] },
         label: { (try? $0.shortcut().label) ?? "Unavailable" },
         occupied: { [unowned self] in
             keys.recording != nil || remapper.recording || library.editing || quicklinks.editing
-                || browsers?.editing == true
+                || browsers?.editing == true || aiCommands?.editing == true
         },
         apply: { [unowned self] profile, commit in try self.apply(profile, commit: commit) })
     private let camera = Camera()
@@ -478,7 +478,10 @@ struct CapeshiftApp: App {
             issue = error.localizedDescription
             issues.append(error.localizedDescription)
         }
-        assistant = Assistant(preferences, issue: issue) { [store] in try store.save($0, as: "assistant") }
+        assistant = Assistant(preferences, issue: issue) { [weak self, store] in
+            try store.save($0, as: "assistant")
+            self?.sync.changed()
+        }
         startAICommands()
     }
 
@@ -491,7 +494,10 @@ struct CapeshiftApp: App {
         }
         aiCommands = AICommandLibrary(
             preferences, issue: issue, release: { [keys] in try keys?.release($0) }
-        ) { [store] in try store.save($0, as: "ai-commands") }
+        ) { [weak self, store] in
+            try store.save($0, as: "ai-commands")
+            self?.sync.changed()
+        }
         aiCommands.changed = { [weak self] in
             guard let self else { return }
             keys.updateTargets(shortcutTargets)
@@ -741,7 +747,10 @@ struct CapeshiftApp: App {
         }
         if sections.contains(.shortcuts) {
             let bindings = try store.load("shortcuts", default: HotKeys.defaults)
-            profile.shortcuts = routes.compactMapValues { path in
+            // The keys of AI commands are shared even if a command isn’t here, so that deleting one frees its key.
+            var paths = routes
+            for path in bindings.keys { if let id = AICommand.syncedKeyID(for: path) { paths[id] = path } }
+            profile.shortcuts = paths.compactMapValues { path in
                 bindings[path].map { SyncProfile.Key(key: $0.key, modifiers: $0.modifiers) }
             }
         }
@@ -750,7 +759,7 @@ struct CapeshiftApp: App {
 
     /// Saves every section of the profile together, then updates the features.
     private func apply(_ profile: SyncProfile, commit: ((Store) throws -> Void) throws -> Void) throws {
-        guard let browsers else { throw CommandAPI.Failure.message("Capeshift is still starting. Try again.") }
+        guard let browsers, let assistant, let aiCommands else { throw CommandAPI.Failure.message("Capeshift is still starting. Try again.") }
         let search = try profile.search.map { try SearchPreferences($0) }
         var bindings = HotKeys.Bindings()
         if let shortcuts = profile.shortcuts {
@@ -761,10 +770,14 @@ struct CapeshiftApp: App {
                 }
             }
             for (id, path) in routes { bindings[path] = try shortcuts[id]?.shortcut() }
+            for path in bindings.keys where AICommand.syncedKeyID(for: path) != nil { bindings[path] = nil }
+            for (id, key) in shortcuts {
+                if let path = AICommand.candidateID(forSyncedKey: id) { bindings[path] = try key.shortcut() }
+            }
         }
         let current = SyncedFeatures(
             snippets: library.preferences, quicklinks: quicklinks.preferences, remaps: remapper.preferences,
-            browsers: browsers.preferences)
+            browsers: browsers.preferences, assistant: assistant.preferences, aiCommands: aiCommands.preferences)
         let features = try SyncedFeatures(profile, over: current)
         let sections = profile.sections
         // Each one updates only after the settings are saved, so a failure leaves all of them unchanged.
@@ -776,6 +789,10 @@ struct CapeshiftApp: App {
         }
         if sections.contains(.remaps) { updates.append { [remapper] in try remapper!.replace(features.remaps, commit: $0) } }
         if sections.contains(.browsers) { updates.append { try browsers.replace(features.browsers, commit: $0) } }
+        if sections.contains(.assistant) {
+            updates.append { try assistant.replace(features.assistant, commit: $0) }
+            updates.append { try aiCommands.replace(features.aiCommands, commit: $0) }
+        }
         func run(_ updates: ArraySlice<(() throws -> Void) throws -> Void>, _ save: () throws -> Void) throws {
             guard let update = updates.first else { return try save() }
             try update { try run(updates.dropFirst(), save) }
@@ -788,6 +805,8 @@ struct CapeshiftApp: App {
             }
         }
         if let search { launcher.preferences = search }
+        // Only now, because the keys above are replaced last.
+        if sections.contains(.assistant) { keys.updateTargets(shortcutTargets) }
         palette.refresh(warning: shortcutWarning)
     }
 
