@@ -3,12 +3,13 @@ import CommandAPI
 enum ShortcutCategory: String, CaseIterable, Identifiable {
     case applications = "Applications"
     case shortcuts = "Shortcuts"
+    case ai = "AI Commands"
     case capeshift = "Capeshift"
     case window = "Window"
     case system = "System"
 
     /// The window commands have a page of their own.
-    static let commandsPage: [Self] = [.applications, .shortcuts, .capeshift, .system]
+    static let commandsPage: [Self] = [.applications, .shortcuts, .ai, .capeshift, .system]
 
     var id: Self { self }
 

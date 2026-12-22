@@ -14,6 +14,7 @@ public struct ShortcutSettings: View {
         let missing = [
             ShortcutCategory.applications: keys.missingApplications.filter { filter.matches([$0]) },
             .shortcuts: keys.missingShortcuts.filter { filter.matches([keys.title($0)]) },
+            .ai: keys.missingAICommands.filter { filter.matches([keys.title($0)]) },
         ].filter { !$0.value.isEmpty && (filter.category == nil || filter.category == $0.key) }
         Section {
             searchField
@@ -95,6 +96,7 @@ public struct ShortcutSettings: View {
                     switch category {
                     case .applications: Text("Press a shortcut to open or show an app. Press it again to hide it.")
                     case .shortcuts: Text("Run a shortcut from the Shortcuts app.")
+                    case .ai: Text("Run an AI command you created.")
                     case .capeshift: Text("Run a Capeshift command from any application.")
                     case .window, .system: EmptyView()
                     }

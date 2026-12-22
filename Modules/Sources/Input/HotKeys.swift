@@ -271,12 +271,21 @@ public struct Shortcut: Codable, Equatable {
         bindings.keys.filter { Self.isAppleShortcut($0) && lookup[$0] == nil }.sorted()
     }
 
+    /// These are missing only if the saved commands can’t be read, since deleting one frees its key.
+    var missingAICommands: [String] {
+        bindings.keys.filter { Self.isAICommand($0) && lookup[$0] == nil }.sorted()
+    }
+
+    private static func isAICommand(_ id: String) -> Bool { id.hasPrefix("ai:") }
+
     private static func isAppleShortcut(_ id: String) -> Bool { id.hasPrefix("shortcut:") }
 
-    /// The title of an item, also if it is missing. The name of a missing shortcut isn’t known.
+    /// The title of an item, also if it is missing. The name of a missing shortcut or AI command isn’t known.
     func title(_ id: String) -> String {
-        lookup[id]?.info.title
-            ?? (Self.isAppleShortcut(id) ? "Unavailable Shortcut" : URL(fileURLWithPath: id).lastPathComponent)
+        if let item = lookup[id] { return item.info.title }
+        if Self.isAppleShortcut(id) { return "Unavailable Shortcut" }
+        if Self.isAICommand(id) { return "Unavailable AI Command" }
+        return URL(fileURLWithPath: id).lastPathComponent
     }
 
     func title(using stroke: KeyStroke) -> String? {
@@ -441,6 +450,12 @@ public struct Shortcut: Codable, Equatable {
         recording = nil
         recordingError = nil
         errorTarget = nil
+    }
+
+    /// Removes the shortcut of an item that is about to be deleted. Does nothing without one.
+    public func release(_ id: String) throws {
+        if recording == id { stopRecording() }
+        if hasBinding(id) { try change(id, nil) }
     }
 
     func remove(_ id: String) {

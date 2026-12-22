@@ -15,6 +15,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 - **Windows**: halves, quarters, thirds, two thirds, maximize, and moving between displays
 - **Typing**: key remapping, snippets with automatic expansion, and clipboard history
 - **Translation and summaries**: translate or summarize the text you selected in any app, then copy the result or put it in place of the original (needs an OpenCode Go API key)
+- **AI commands**: write your own prompts and run them on the selected text or the open page, each with the model and reasoning you choose (needs an OpenCode Go API key)
 - **Web page summaries**: summarize the page open in Chrome or Safari (needs the [Raycast Companion](https://www.raycast.com/browser-extension) extension and an OpenCode Go API key; the Raycast app isn't needed)
 - **Links and meetings**: open links in a browser or Chrome profile based on rules, see your next event, and join meetings
 - **System commands**: appearance, sleep, screen lock, volume, media playback, Trash, and more
@@ -67,8 +68,8 @@ Searching and opening apps need no permissions. Capeshift asks for the others wh
 - No account is needed, and your history stays on your Mac.
 - Web searches open in your browser only when you run them. Nothing is sent while you type.
 - Exchange rates are fetched from the European Central Bank only when you type a currency conversion. Amounts and input are never sent.
-- Translation and summaries send the text you selected, or the text of the open page, to the model you choose through OpenCode Go, only when you run it. How long the provider keeps it, and whether it may train on it, [depends on the model](https://opencode.ai/docs/go/#privacy). The default is Muse Ember 1.1, which keeps it for 30 days and doesn’t train on it. Settings shows this for each model and gets the list of models from OpenCode Go when you open the AI page. Your API key is stored in the macOS keychain.
-- Clipboard history, snippets, and synced settings are **not encrypted**. A password that isn't marked as sensitive may be saved in the history.
+- Translation, summaries, and your AI commands send the text you selected, or the text of the open page, to the model you choose through OpenCode Go, only when you run it. How long the provider keeps it, and whether it may train on it, [depends on the model](https://opencode.ai/docs/go/#privacy). The default is Muse Ember 1.1, which keeps it for 30 days and doesn’t train on it. Settings shows this for each model and gets the list of models from OpenCode Go when you open the AI page. Your API key is stored in the macOS keychain.
+- Clipboard history, snippets, the prompts of your AI commands, and synced settings are **not encrypted**. A password that isn't marked as sensitive may be saved in the history.
 
 Settings and history are stored in `~/Library/Application Support/Capeshift/`.
 

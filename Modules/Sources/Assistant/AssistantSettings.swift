@@ -6,13 +6,17 @@ public struct AssistantSettings: View {
     private static let retention = URL(string: "https://opencode.ai/docs/go/#privacy")
 
     @ObservedObject private var assistant: Assistant
+    @ObservedObject private var commands: AICommandLibrary
     @State private var key = ""
     @State private var saved = false
     @State private var check: Check?
     @State private var error: String?
     @State private var modelError: String?
 
-    public init(_ assistant: Assistant) { self.assistant = assistant }
+    public init(_ assistant: Assistant, commands: AICommandLibrary) {
+        self.assistant = assistant
+        self.commands = commands
+    }
 
     public var body: some View {
         Section {
@@ -22,6 +26,8 @@ public struct AssistantSettings: View {
                     "When you run a command, Capeshift sends the text you selected to the model you choose, through OpenCode Go."
                 )
             }
+            // On one row, because a modifier on the section would run for each row.
+            .task { await assistant.refreshModels() }
             LabeledContent("API Key") {
                 if saved {
                     Text("Saved in Keychain").foregroundStyle(.secondary)
@@ -43,7 +49,14 @@ public struct AssistantSettings: View {
             }
         }
         .onAppear { perform {} }
-        models
+        if let draft = commands.draft {
+            // Another command starts without the previous one's error.
+            AICommandEditor(
+                library: commands, standard: assistant.preferences.defaultModel, models: assistant.catalog
+            ).id(draft.id)
+        } else {
+            models
+        }
     }
 
     private var models: some View {
@@ -63,7 +76,7 @@ public struct AssistantSettings: View {
                     standard: assistant.preferences.defaultModel, models: assistant.catalog)
             }
             if let modelError { Text(modelError).foregroundStyle(.red) }
-            // On a row that is always there, because a modifier on the section would run for each row.
+            AICommandRows(library: commands, standard: assistant.preferences.defaultModel)
             LabeledContent {
                 if assistant.catalogIssue != nil {
                     Button("Try Again") { Task { await assistant.refreshModels() } }
@@ -72,7 +85,6 @@ public struct AssistantSettings: View {
                 if let issue = assistant.catalogIssue { Text(issue).foregroundStyle(.red) }
                 if let page = Self.retention { Link("Data Retention by Model", destination: page) }
             }
-            .task { await assistant.refreshModels() }
         }
     }
 

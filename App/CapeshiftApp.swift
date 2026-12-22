@@ -110,6 +110,7 @@ struct CapeshiftApp: App {
                 self?.library.edit(id)
             }, settings: { [weak self] in self?.configure(page: .snippets) }))
     private var assistant: Assistant!
+    private var aiCommands: AICommandLibrary!
     private var pages: BrowserPages!
     private lazy var answerPanel = AnswerPanel(
         AnswerActions(
@@ -130,7 +131,7 @@ struct CapeshiftApp: App {
         guard value.kind == .none else { return launcher.search(query, commands: runtime.catalog, value: value) }
         let found = quicklinks.matches(query)
         let matches = launcher.search(
-            query, commands: runtime.catalog, value: value, links: found.links + appleShortcuts.candidates,
+            query, commands: runtime.catalog, value: value, links: found.links + appleShortcuts.candidates + aiCommands.candidates,
             keyword: found.keyword, named: found.named)
         guard query.isEmpty else {
             guard case .answer(let answer) = Calculator.answer(query, rates: rates.rates) else { return matches }
@@ -237,7 +238,14 @@ struct CapeshiftApp: App {
             return .none
         }
         let pageSummary = Action(summarizePage) { [weak self] _, context in
-            await self?.showPageSummary(context)
+            await self?.answerPage(context, title: "Summary", loading: "Summarizing…") {
+                try await $0.summarizePage($1, partial: $2)
+            }
+            return .none
+        }
+        let customCommand = Action(AICommand.run) { [weak self] value, context in
+            guard case .text(let id) = value else { throw Failure.invalid }
+            try await self?.runAICommand(id, context)
             return .none
         }
         let recognition = Action(recognize.info) { [weak self] value, context in
@@ -246,7 +254,8 @@ struct CapeshiftApp: App {
         }
         runtime = Runtime(
             [
-                show, configure, browse, snippets, translation, summary, pageSummary, camera.action, recognition, writeText, writeImage,
+                show, configure, browse, snippets, translation, summary, pageSummary, customCommand, camera.action,
+                recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
                 openQuicklink, runAppleShortcut,
             ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions, workflows: workflows
@@ -470,6 +479,25 @@ struct CapeshiftApp: App {
             issues.append(error.localizedDescription)
         }
         assistant = Assistant(preferences, issue: issue) { [store] in try store.save($0, as: "assistant") }
+        startAICommands()
+    }
+
+    private func startAICommands() {
+        var preferences: AICommandPreferences?
+        var issue: String?
+        do { preferences = try store.load("ai-commands", default: AICommandPreferences()) } catch {
+            issue = error.localizedDescription
+            issues.append(error.localizedDescription)
+        }
+        aiCommands = AICommandLibrary(
+            preferences, issue: issue, release: { [keys] in try keys?.release($0) }
+        ) { [store] in try store.save($0, as: "ai-commands") }
+        aiCommands.changed = { [weak self] in
+            guard let self else { return }
+            keys.updateTargets(shortcutTargets)
+            palette.refresh(warning: shortcutWarning)
+        }
+        keys.updateTargets(shortcutTargets)
     }
 
     private func startPages() {
@@ -505,31 +533,47 @@ struct CapeshiftApp: App {
 
     private func presentSnippets(_ context: Invocation) { snippetPanel.show(context) }
 
-    /// Shows what the model answers about the selected text.
+    private typealias Ask = @MainActor (Assistant, String, @escaping Assistant.Partial) async throws -> String
+
+    private func runAICommand(_ id: String, _ context: Invocation) async throws {
+        let command = try aiCommands.command(id)
+        let loading = "Working…"
+        let ask: Ask = { try await $0.run(command, on: $1, partial: $2) }
+        switch command.input {
+        case .selection:
+            try await answerSelection(
+                context, title: command.name, loading: loading, automatic: command.output == .replace,
+                markdown: command.output == .show, ask: ask)
+        case .page: answerPage(context, title: command.name, loading: loading, ask: ask)
+        }
+    }
+
+    /// Shows what the model answers about the selected text. `automatic` then puts the answer in its place.
     private func answerSelection(
-        _ context: Invocation, title: String, loading: String, markdown: Bool,
-        ask: @escaping @MainActor (Assistant, String, @escaping Assistant.Partial) async throws -> String
+        _ context: Invocation, title: String, loading: String, automatic: Bool = false, markdown: Bool,
+        ask: @escaping Ask
     ) async throws {
         guard assistant.preferences.enabled else { return configure(page: .assistant) }
         // The panel takes the keyboard, so ⌘C has to reach the app before it opens.
         guard let text = try await selection(context) else { throw Failure.message("Select some text first.") }
-        answerPanel.show(context, title: title, loading: loading, replaces: true, markdown: markdown) {
+        answerPanel.show(context, title: title, loading: loading, replaces: true, automatic: automatic, markdown: markdown) {
             [assistant] partial in
             guard let assistant else { throw CancellationError() }
             return try await ask(assistant, text, partial)
         }
     }
 
-    private func showPageSummary(_ context: Invocation) {
+    /// Shows what the model answers about the page in the browser.
+    private func answerPage(_ context: Invocation, title: String, loading: String, ask: @escaping Ask) {
         guard pages.preferences.enabled else {
             configure(page: .assistant, scrollTo: PageSettings.row)
             return desktop.notice("Turn on Read Pages with Raycast Companion first.")
         }
         let app = context.frontPID.flatMap { NSRunningApplication(processIdentifier: $0) }?.bundleIdentifier
-        answerPanel.show(context, title: "Summary", loading: "Summarizing…", replaces: false, markdown: true) {
+        answerPanel.show(context, title: title, loading: loading, replaces: false, markdown: true) {
             [pages, assistant] partial in
             guard let pages, let assistant else { throw CancellationError() }
-            return try await assistant.summarizePage(pages.readPage(in: app), partial: partial)
+            return try await ask(assistant, pages.readPage(in: app), partial)
         }
     }
 
@@ -592,7 +636,8 @@ struct CapeshiftApp: App {
     }
 
     private var shortcutTargets: [Candidate] {
-        global.map { Candidate($0) } + launcher.apps + appleShortcuts.candidates
+        // The AI commands are read after the keys are set up.
+        global.map { Candidate($0) } + launcher.apps + appleShortcuts.candidates + (aiCommands?.candidates ?? [])
     }
 
     private var shortcutWarning: String? {
@@ -612,7 +657,7 @@ struct CapeshiftApp: App {
     ) {
         palette.hide()
         guard let keys, let layer, let remapper, let history, let library, let quicklinks, let expander, let meetings,
-            let browsers, let assistant, let pages
+            let browsers, let assistant, let aiCommands, let pages
         else { return }
         let page = requestedPage ?? requested.map { keys.isWindowCommand($0) ? .windows : .commands }
         if let requested { keys.requested = requested }
@@ -624,7 +669,7 @@ struct CapeshiftApp: App {
         ) {
             [
                 weak self, keys, layer, remapper, history, library, quicklinks, expander, launcher, raycast, sync, meetings,
-                browsers, assistant, pages
+                browsers, assistant, aiCommands, pages
             ] section in
             switch section {
             case .commands: ShortcutSettings(keys)
@@ -658,7 +703,7 @@ struct CapeshiftApp: App {
                     }, exclusions: { ExcludedApps($0, change: $1, failure: $2) })
             case .quicklinks: QuicklinkSettings(quicklinks, openRaycastExport: { try raycast.open($0) })
             case .assistant:
-                AssistantSettings(assistant)
+                AssistantSettings(assistant, commands: aiCommands)
                 PageSettings(pages)
             case .sync: SyncSettings(sync)
             case .keyboard:

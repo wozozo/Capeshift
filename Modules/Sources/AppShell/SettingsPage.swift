@@ -70,6 +70,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .assistant: 
             [
                 "AI Commands for Selected Text", "API Key", "Check Connection", "Default Model",
+                "New AI Command",
                 "Read Pages with Raycast Companion",
             ]
         }

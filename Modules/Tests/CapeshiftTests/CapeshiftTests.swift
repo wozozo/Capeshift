@@ -1951,6 +1951,32 @@ final class CapeshiftTests: XCTestCase {
         let resize = Candidate(Descriptor("shortcut.run", "Resize", "", group: "Shortcuts"), id: "shortcut:A")
         XCTAssertEqual(
             (all4 + [resize]).map(ShortcutCategory.init), [.applications, .capeshift, .window, .system, .shortcuts])
+        // Deleting an AI command frees its key first.
+        let ai = Candidate(
+            Descriptor("ai.run", "Fix", "", input: .text, allowsShortcut: true, group: "AI Commands"), id: "ai:A")
+        XCTAssertEqual(ShortcutCategory(ai), .ai)
+        XCTAssertTrue(ShortcutCategory.commandsPage.contains(.ai))
+        var releases = 0
+        refusing = true
+        let releasing = HotKeys(
+            ["ai:A": free], available: commands + [ai],
+            save: { _ in if refusing { throw Failure.invalid }; releases += 1 }, send: { _ in })
+        XCTAssertThrowsError(try releasing.release("ai:A"))
+        XCTAssertNotNil(releasing.label("ai:A"))
+        refusing = false
+        releasing.record("ai:A")
+        try releasing.release("ai:A")
+        XCTAssertNil(releasing.recording)
+        XCTAssertFalse(releasing.hasBinding("ai:A"))
+        try releasing.release("ai:A")  // Without a key, there is nothing to save.
+        XCTAssertEqual(releases, 1)
+        try releasing.change("one", free)
+        try releasing.change("one", nil)
+        // The key stays if the commands couldn't be read.
+        let unread = HotKeys(["ai:A": free], available: commands, save: { _ in }, send: { _ in })
+        XCTAssertEqual(unread.missingAICommands, ["ai:A"])
+        XCTAssertTrue(unread.missingShortcuts.isEmpty)
+        XCTAssertEqual(unread.title("ai:A"), "Unavailable AI Command")
         // The key of a deleted shortcut stays reserved until the user removes it.
         let gone = HotKeys(["shortcut:B": free], available: commands, save: { _ in }, send: { _ in })
         XCTAssertEqual(gone.missingShortcuts, ["shortcut:B"])
@@ -2094,6 +2120,8 @@ final class CapeshiftTests: XCTestCase {
             SettingsPage.matches("connection"), [SettingsMatch(page: .assistant, setting: "Check Connection")])
         XCTAssertEqual(
             SettingsPage.matches("default model"), [SettingsMatch(page: .assistant, setting: "Default Model")])
+        XCTAssertEqual(
+            SettingsPage.matches("new ai command"), [SettingsMatch(page: .assistant, setting: "New AI Command")])
         XCTAssertEqual(SettingsPage.matches("privacy"), [SettingsMatch(page: .general, setting: nil)])
     }
 

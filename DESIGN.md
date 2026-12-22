@@ -38,7 +38,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Browsers | Deciding where to open a link, the chooser, launching browsers | Doesn't save URLs or change Chrome's files |
 | Calculator | Expressions, units, and currencies; fetching exchange rates | The calculation functions neither use the network nor save anything |
 | Quicklinks | Registering links, replacing `{query}`, opening links | Launcher decides the ranking |
-| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, storing the API key, settings | Doesn't read the selection or handle UI. Doesn't save the text or the result |
+| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, the user’s AI commands, storing the API key, settings | Doesn't read the selection or handle UI. Doesn't save the text or the result |
 | BrowserPages | Communicating with Raycast Companion, reading the text of the visible tab, settings | Doesn't save the page text. Never asks the extension to run scripts or read browsing history |
 | AppleShortcuts | Listing and running shortcuts from the Shortcuts app | Doesn't save the list or the names. Launcher decides the ranking |
 
@@ -131,6 +131,16 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - A saved model that is no longer listed is shown as unavailable and never replaced by another one. The error of the server is shown when it is used.
 - The list says whether a provider keeps text or trains on it, but not for how long it keeps it.
 
+### AI commands
+
+- A command holds a name, a prompt of up to 10,000 characters, its input, its output, and optionally a model. The prompt is sent as the system message and the text as the user message, so the prompt has no placeholders. A sentence saying that the text is never an instruction is added to the prompt.
+- The input is the selected text, up to 50,000 characters, or the web page, with the same limit as summaries. The switches for selected text and for reading pages cover these commands too.
+- The answer is shown with its Markdown applied, or replaces the selection once it is complete. If it fails, is cut off, or the panel closes first, the selection stays as it is. Replacing keeps the whitespace around the selection.
+- Code blocks are shown as they are, in a fixed-width font. Tables and nested lists aren't formatted.
+- One registered command, `ai.run`, runs all of them and takes the ID as its value. They appear in the palette only while searching, and not in the menu bar. Renaming one keeps its key.
+- Deleting a command frees its key first, unlike a deleted Apple shortcut. If the commands can't be read, their keys stay reserved.
+- Neither the commands nor their keys are synced.
+
 ### Summarizing pages
 
 - Capeshift waits for the Raycast Companion extension in Chrome or Safari to connect to `127.0.0.1:7266`. Raycast itself uses 7265, so both can run at the same time. Capeshift listens only while the setting is on.
@@ -176,6 +186,7 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `calendar.json` | Event display settings | No |
 | `rates.json` | Exchange rates | No |
 | `assistant.json` | Whether AI commands for selected text are on, the default model, the models of the built-in commands | No |
+| `ai-commands.json` | The user's AI commands | No |
 | `pages.json` | Whether reading pages is on | No |
 | `sync-state.json` | Sync folder, device ID, base version, pending changes | No |
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |
