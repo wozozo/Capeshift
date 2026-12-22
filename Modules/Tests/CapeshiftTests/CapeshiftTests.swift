@@ -1174,6 +1174,17 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(listing.catalogIssue, issue)
         }
 
+        XCTAssertEqual(
+            [nil, "none", "minimal", "xhigh", "new"].map(effortName), ["Auto", "None", "Minimal", "Extra High", "New"])
+        for (trains, zdr, note) in [
+            (true, false, "The provider may keep your text and use it for training."),
+            (false, true, "The provider doesn’t keep your text."),
+            (false, false, "The provider may keep your text for a limited time."), (nil, nil, nil),
+        ] as [(Bool?, Bool?, String?)] {
+            XCTAssertEqual(retentionNote(ModelInfo(id: "a", name: "A", efforts: [], trains: trains, zdr: zdr)), note)
+        }
+        XCTAssertNil(retentionNote(nil))
+
         var on = AssistantPreferences()
         on.enabled = true
         let failing = makeAssistant(save: { _ in throw Failure.invalid }, send: { _ in throw Failure.invalid })
@@ -1954,6 +1965,8 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(SettingsPage.matches("read pages").map(\.page), [.assistant])
         XCTAssertEqual(
             SettingsPage.matches("connection"), [SettingsMatch(page: .assistant, setting: "Check Connection")])
+        XCTAssertEqual(
+            SettingsPage.matches("default model"), [SettingsMatch(page: .assistant, setting: "Default Model")])
         XCTAssertEqual(SettingsPage.matches("privacy"), [SettingsMatch(page: .general, setting: nil)])
     }
 

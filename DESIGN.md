@@ -38,7 +38,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Browsers | Deciding where to open a link, the chooser, launching browsers | Doesn't save URLs or change Chrome's files |
 | Calculator | Expressions, units, and currencies; fetching exchange rates | The calculation functions neither use the network nor save anything |
 | Quicklinks | Registering links, replacing `{query}`, opening links | Launcher decides the ranking |
-| Assistant | Translation and summary requests to OpenCode Go, storing the API key, settings | Doesn't read the selection or handle UI. Doesn't save the text or the result |
+| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, storing the API key, settings | Doesn't read the selection or handle UI. Doesn't save the text or the result |
 | BrowserPages | Communicating with Raycast Companion, reading the text of the visible tab, settings | Doesn't save the page text. Never asks the extension to run scripts or read browsing history |
 | AppleShortcuts | Listing and running shortcuts from the Shortcuts app | Doesn't save the list or the names. Launcher decides the ranking |
 
@@ -118,10 +118,18 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 - Translation goes into the Mac's language, or into English if the text is already in that language. If the Mac's language is English, such text is translated into the next preferred language. The model detects the language. The limit is 10,000 characters per request.
 - Summaries are written in the Mac's language, whatever the language of the original. The limit is 50,000 characters per request.
-- Requests go directly to `muse-ember-1.1` on OpenCode Go, with no tools provided. The result is shown as it arrives and can't be copied or used as a replacement until it is complete. Requests time out after 60 seconds. If a response is cut off partway, only the reason is shown.
+- Requests go directly to OpenCode Go, with no tools provided. The result is shown as it arrives and can't be copied or used as a replacement until it is complete. Requests time out after 60 seconds without any data, or after 5 minutes in total. If a response is cut off partway, only the reason is shown.
 - The selection is read through Accessibility. If that fails, Capeshift sends ⌘C and then restores the clipboard. Copies made during this time are not recorded in history. The ⌘C fallback doesn't support keyboard layouts where C isn't in its QWERTY position.
 - Closing the panel or clicking elsewhere cancels the request. Replacing pastes the text the same way as a snippet, but doesn't expand placeholders.
 - Summaries are shown with headings, lists, and bold text formatted; copying and replacing use the Markdown as is. Translations are shown with any symbols unchanged. Part of the text can be selected and copied with ⌘C, without formatting.
+
+### Choosing models
+
+- Each command follows the default model or has a model of its own. The default is `muse-ember-1.1` with `minimal` reasoning. A command that follows the default uses its reasoning too.
+- The list of models is read from OpenCode Go, without the API key, each time the AI page opens. It isn't saved. If it can't be read, the previous list and the saved choices stay usable.
+- Only models for text are listed, with the levels of reasoning each one accepts. Auto leaves `reasoning_effort` out of the request. Changing the model drops a level that the new one doesn't accept.
+- A saved model that is no longer listed is shown as unavailable and never replaced by another one. The error of the server is shown when it is used.
+- The list says whether a provider keeps text or trains on it, but not for how long it keeps it.
 
 ### Summarizing pages
 
@@ -167,7 +175,7 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `history.json` | Whether history is on, retention period, excluded apps | No |
 | `calendar.json` | Event display settings | No |
 | `rates.json` | Exchange rates | No |
-| `assistant.json` | Whether translating and summarizing the selection is on | No |
+| `assistant.json` | Whether AI commands for selected text are on, the default model, the models of the built-in commands | No |
 | `pages.json` | Whether reading pages is on | No |
 | `sync-state.json` | Sync folder, device ID, base version, pending changes | No |
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |

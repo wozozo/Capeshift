@@ -15,7 +15,7 @@ public struct PageSettings: View {
             Toggle(isOn: Binding(get: { pages.preferences.enabled }, set: enable)) {
                 Text("Read Pages with Raycast Companion")
                 Text(
-                    "When you run Summarize Page, Capeshift reads the active tab in Chrome or Safari, even if you are signed in there, and sends its text to Muse Ember 1.1 through OpenCode Go. The provider keeps it for 30 days."
+                    "When you run a command for web pages, Capeshift reads the active tab in Chrome or Safari, even if you are signed in there, and sends its text to the model you choose, through OpenCode Go."
                 )
             }
             .id(Self.row)

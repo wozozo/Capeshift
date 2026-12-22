@@ -3,20 +3,23 @@ import SwiftUI
 public struct AssistantSettings: View {
     private enum Check: Equatable { case running, passed }
 
+    private static let retention = URL(string: "https://opencode.ai/docs/go/#privacy")
+
     @ObservedObject private var assistant: Assistant
     @State private var key = ""
     @State private var saved = false
     @State private var check: Check?
     @State private var error: String?
+    @State private var modelError: String?
 
     public init(_ assistant: Assistant) { self.assistant = assistant }
 
     public var body: some View {
         Section {
             Toggle(isOn: Binding(get: { assistant.preferences.enabled }, set: enable)) {
-                Text("Translate and Summarize Selected Text")
+                Text("AI Commands for Selected Text")
                 Text(
-                    "When you run Translate Selection or Summarize Selection, Capeshift sends the text you selected to Muse Ember 1.1 through OpenCode Go. The provider keeps it for 30 days."
+                    "When you run a command, Capeshift sends the text you selected to the model you choose, through OpenCode Go."
                 )
             }
             LabeledContent("API Key") {
@@ -40,6 +43,46 @@ public struct AssistantSettings: View {
             }
         }
         .onAppear { perform {} }
+        models
+    }
+
+    private var models: some View {
+        Section("AI Commands") {
+            ModelPicker(
+                "Default Model",
+                choice: Binding(
+                    get: { assistant.preferences.defaultModel },
+                    set: { choice in if let choice { change { $0.defaultModel = choice } } }),
+                standard: nil, models: assistant.catalog)
+            ForEach(AssistantCommand.allCases, id: \.self) { command in
+                ModelPicker(
+                    command.title,
+                    choice: Binding(
+                        get: { assistant.preferences.models[command.rawValue] },
+                        set: { choice in change { $0.models[command.rawValue] = choice } }),
+                    standard: assistant.preferences.defaultModel, models: assistant.catalog)
+            }
+            if let modelError { Text(modelError).foregroundStyle(.red) }
+            // On a row that is always there, because a modifier on the section would run for each row.
+            LabeledContent {
+                if assistant.catalogIssue != nil {
+                    Button("Try Again") { Task { await assistant.refreshModels() } }
+                }
+            } label: {
+                if let issue = assistant.catalogIssue { Text(issue).foregroundStyle(.red) }
+                if let page = Self.retention { Link("Data Retention by Model", destination: page) }
+            }
+            .task { await assistant.refreshModels() }
+        }
+    }
+
+    private func change(_ change: (inout AssistantPreferences) -> Void) {
+        var preferences = assistant.preferences
+        change(&preferences)
+        do {
+            try assistant.update(preferences)
+            modelError = nil
+        } catch { modelError = error.localizedDescription }
     }
 
     private func enable(_ on: Bool) {

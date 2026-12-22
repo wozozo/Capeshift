@@ -67,7 +67,11 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .clipboard: ["Save Clipboard History", "Keep History For", "Excluded Apps", "Delete Entries"]
         case .snippets: ["Expand Keywords Automatically", "Excluded Apps", "Import"]
         case .quicklinks: ["Import"]
-        case .assistant: ["Translate and Summarize Selected Text", "API Key", "Check Connection", "Read Pages with Raycast Companion"]
+        case .assistant: 
+            [
+                "AI Commands for Selected Text", "API Key", "Check Connection", "Default Model",
+                "Read Pages with Raycast Companion",
+            ]
         }
     }
 
@@ -77,6 +81,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .general: ["Privacy", "Permissions"]
         case .commands, .windows: ["Shortcuts"]
         case .keyboard: ["Key Remapping", "Key Layer"]
+        case .assistant: ["Translate and Summarize Selected Text"]
         default: []
         }
     }

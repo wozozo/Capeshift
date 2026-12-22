@@ -148,11 +148,13 @@ struct CapeshiftApp: App {
     private let searchSnippets = Descriptor(
         "snippets.search", "Search Snippets", "text.quote", aliases: ["snippet", "snippets", "template"])
     private let translate = Descriptor(
-        "text.translate", "Translate Selection", "character.bubble", aliases: ["translate", "translation"])
+        AssistantCommand.translate.rawValue, AssistantCommand.translate.title, "character.bubble",
+        aliases: ["translate", "translation"])
     private let summarize = Descriptor(
-        "text.summarize", "Summarize Selection", "text.line.3.summary", aliases: ["summarize", "summary"])
+        AssistantCommand.summarize.rawValue, AssistantCommand.summarize.title, "text.line.3.summary",
+        aliases: ["summarize", "summary"])
     private let summarizePage = Descriptor(
-        "page.summarize", "Summarize Page", "doc.text.magnifyingglass",
+        AssistantCommand.summarizePage.rawValue, AssistantCommand.summarizePage.title, "doc.text.magnifyingglass",
         aliases: ["summarize", "summary", "web", "browser"])
     private static let copyAnswer = Descriptor(
         "answer.copy", "Copy Answer", "doc.on.doc", input: .text, visible: false, completion: "Copied")
