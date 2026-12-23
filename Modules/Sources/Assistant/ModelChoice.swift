@@ -14,12 +14,14 @@ public enum AssistantCommand: String, CaseIterable, Sendable {
     case translate = "text.translate"
     case summarize = "text.summarize"
     case summarizePage = "page.summarize"
+    case summarizeVideo = "video.summarize"
 
     public var title: String {
         switch self {
         case .translate: "Translate Selection"
         case .summarize: "Summarize Selection"
         case .summarizePage: "Summarize Page"
+        case .summarizeVideo: "Summarize YouTube Video"
         }
     }
 }

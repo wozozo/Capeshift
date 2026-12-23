@@ -159,6 +159,16 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
             model: preferences.model(for: .summarizePage), partial: partial)
     }
 
+    /// `page` is the text of the video's page, in which Raycast Companion includes the transcript.
+    public func summarizeVideo(_ page: String, partial: Partial = { _ in }) async throws -> String {
+        guard hasTranscript(page) else {
+            throw Failure.message("No transcript found. Open a YouTube video that has captions.")
+        }
+        return try await answerPage(
+            page, prompt: videoPrompt(languages: Locale.preferredLanguages),
+            model: preferences.model(for: .summarizeVideo), partial: partial)
+    }
+
     /// `text` is the selected text or the text of the page, as the command asks for.
     public func run(_ command: AICommand, on text: String, partial: Partial = { _ in }) async throws -> String {
         let prompt = commandPrompt(command.prompt)
@@ -209,6 +219,12 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
             }
         }
     }
+}
+
+/// Raycast Companion puts the transcript under this heading, after the description. Each part starts with its time.
+private func hasTranscript(_ page: String) -> Bool {
+    guard let heading = page.range(of: "\n## Transcript\n") else { return false }
+    return page[heading.upperBound...].contains(#/\n\*\*\d+:\d\d/#)
 }
 
 private func keepingWhitespace(of text: String, around reply: String) -> String {

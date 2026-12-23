@@ -1077,6 +1077,23 @@ final class CapeshiftTests: XCTestCase {
                 return (body?["messages"] as? [[String: String]])?.last?["content"]?.count
             }, [2, 100_000])
         sent.removeLast(2)
+        // 字幕がない動画と、字幕という見出しがあるだけのページは送らない
+        for page in ["# 題名\n\n説明 0:01", "# Transcript\n\n**a**", "# 題名\n\n## Transcript\n\n**a**"] {
+            do {
+                _ = try await assistant.summarizeVideo(page)
+                XCTFail("Expected an error")
+            } catch {
+                XCTAssertEqual(
+                    error as? Failure, .message("No transcript found. Open a YouTube video that has captions."))
+            }
+        }
+        XCTAssertEqual(sent.count, 2)
+        for chapter in ["", "### 章\n\n"] {
+            let summary = try await assistant.summarizeVideo("# 題名\n\n説明\n\n## Transcript\n\n\(chapter)**0:01** · こんにちは")
+            XCTAssertEqual(summary, "こんにちは")
+            let body = String(decoding: try XCTUnwrap(sent.removeLast().httpBody), as: UTF8.self)
+            XCTAssertTrue(body.contains("You summarize YouTube videos"))
+        }
 
         key = nil
         for (text, message) in [
@@ -1108,7 +1125,7 @@ final class CapeshiftTests: XCTestCase {
         // 古い設定には enabled しかない
         let old = try JSONDecoder().decode(AssistantPreferences.self, from: Data(#"{"enabled":true}"#.utf8))
         XCTAssertTrue(old.enabled)
-        XCTAssertEqual(AssistantCommand.allCases.map(old.model), Array(repeating: .standard, count: 3))
+        XCTAssertEqual(AssistantCommand.allCases.map(old.model), Array(repeating: .standard, count: 4))
 
         let catalogBody = #"""
             {"data":[

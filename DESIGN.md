@@ -146,6 +146,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Connections are closed unless the `Origin` is that of the Chrome Web Store version or a Safari extension. Safari extension IDs differ on each Mac, so this one can't be told apart from other Safari extensions. The most such an extension could do is return fake page text, because Capeshift only sends requests. Network framework reports even rejected connections as `ready`, so a marker added to the acceptance response is used to tell them apart.
 - If Chrome or Safari is frontmost, the visible tab of that browser is read. If that browser isn't connected, Capeshift says so instead of falling back to another browser. If another app is frontmost, the most recently used browser is read. If several profiles of the same browser are connected, the most recently used one is chosen. If that one disconnects and the choice is no longer clear, Capeshift asks the user to switch tabs. Reading times out after 12 seconds.
 - Only the first 100,000 characters are summarized. If the page is longer, the result says so.
+- Summarize YouTube Video uses the transcript that Raycast Companion adds to the text of a video's page, under a `## Transcript` heading with a time before each part. Without one, nothing is sent and the panel says so. The answer has the same sections as Raycast's command: summary, notes, and quotes.
 - The protocol is not public (checked against 2.0.3). An extension update may break this feature.
 
 ### Importing from Raycast

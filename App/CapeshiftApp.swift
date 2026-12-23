@@ -157,6 +157,9 @@ struct CapeshiftApp: App {
     private let summarizePage = Descriptor(
         AssistantCommand.summarizePage.rawValue, AssistantCommand.summarizePage.title, "doc.text.magnifyingglass",
         aliases: ["summarize", "summary", "web", "browser"])
+    private let summarizeVideo = Descriptor(
+        AssistantCommand.summarizeVideo.rawValue, AssistantCommand.summarizeVideo.title, "play.rectangle",
+        aliases: ["summarize", "summary", "transcript", "captions"])
     private static let copyAnswer = Descriptor(
         "answer.copy", "Copy Answer", "doc.on.doc", input: .text, visible: false, completion: "Copied")
     private let workflows: [(Descriptor, [String])] = [
@@ -243,6 +246,12 @@ struct CapeshiftApp: App {
             }
             return .none
         }
+        let videoSummary = Action(summarizeVideo) { [weak self] _, context in
+            await self?.answerPage(context, title: "Summary", loading: "Summarizing…") {
+                try await $0.summarizeVideo($1, partial: $2)
+            }
+            return .none
+        }
         let customCommand = Action(AICommand.run) { [weak self] value, context in
             guard case .text(let id) = value else { throw Failure.invalid }
             try await self?.runAICommand(id, context)
@@ -254,8 +263,8 @@ struct CapeshiftApp: App {
         }
         runtime = Runtime(
             [
-                show, configure, browse, snippets, translation, summary, pageSummary, customCommand, camera.action,
-                recognition, writeText, writeImage,
+                show, configure, browse, snippets, translation, summary, pageSummary, videoSummary, customCommand,
+                camera.action, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
                 openQuicklink, runAppleShortcut,
             ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions, workflows: workflows
@@ -635,7 +644,7 @@ struct CapeshiftApp: App {
         [
             [Descriptor(summon.id, "Open Capeshift", "")],
             global.filter { command in workflows.contains { $0.0.id == command.id } },
-            [browse, searchSnippets, translate, summarize, summarizePage],
+            [browse, searchSnippets, translate, summarize, summarizePage, summarizeVideo],
             global.filter { $0.group != nil },
             [Descriptor(settings.id, "Settings…", "gearshape")],
         ]
