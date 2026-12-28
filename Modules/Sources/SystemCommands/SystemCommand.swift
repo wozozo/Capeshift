@@ -26,7 +26,7 @@ enum SystemCommand: String, CaseIterable {
             describe(
                 "Log Out", "rectangle.portrait.and.arrow.right", ["sign out"],
                 confirm: ("Log out of your Mac?", "Log Out"))
-        case .mute: describe("Toggle Mute", "speaker.slash", ["unmute", "sound"])
+        case .mute: describe("Toggle Output Mute", "speaker.slash", ["toggle mute", "unmute", "sound"])
         case .volumeUp: describe("Volume Up", "speaker.plus", ["sound", "louder"])
         case .volumeDown: describe("Volume Down", "speaker.minus", ["sound", "quieter"])
         case .volume0: volume(0)

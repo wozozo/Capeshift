@@ -169,3 +169,23 @@ private struct ShortcutRecording: ViewModifier {
         if keys.recording != id { keys.record(id) }
     }
 }
+
+/// Reuse the command recorder on a feature's settings page.
+public struct CommandShortcuts: View {
+    @ObservedObject private var keys: HotKeys
+    private let ids: [String]
+    @State private var error: ShortcutSwitchError?
+
+    public init(_ keys: HotKeys, ids: [String]) {
+        self.keys = keys
+        self.ids = ids
+    }
+
+    public var body: some View {
+        ForEach(ids, id: \.self) { id in
+            if let item = keys.target(id) {
+                ShortcutRow(keys: keys, item: item, error: $error)
+            }
+        }.onDisappear { if let id = keys.recording, ids.contains(id) { keys.stopRecording() } }
+    }
+}

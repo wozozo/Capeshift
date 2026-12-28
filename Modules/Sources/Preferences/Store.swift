@@ -31,6 +31,20 @@ public struct Store {
         }
     }
 
+    /// Quarantine only a malformed, rebuildable cache. Leave unknown versions and unreadable files alone.
+    public func loadAudioLabels<T: Codable>(default fallback: T) throws -> T {
+        let url = directory.appending(path: "audio-bindings.json")
+        do { return try load("audio-bindings", default: fallback) }
+        catch {
+            let data = try Data(contentsOf: url)
+            if let header = try? JSONDecoder().decode(Header.self, from: data), header.version != 1 { throw error }
+            guard !FileManager.default.fileExists(atPath: journalURL.path),
+                (try? JSONDecoder().decode(Record<T>.self, from: data)) == nil else { throw error }
+            try FileManager.default.moveItem(at: url, to: url.appendingPathExtension("invalid-" + UUID().uuidString))
+            return fallback
+        }
+    }
+
     public func save<T: Codable>(_ value: T, as name: String) throws {
         // Hardware restoration must stay durable even while a separate sync transaction is open.
         guard name == "mouse-recovery" || committing || !FileManager.default.fileExists(atPath: journalURL.path) else {
@@ -63,7 +77,9 @@ extension Store {
     public func recoverSync() throws {
         guard FileManager.default.fileExists(atPath: journalURL.path) else { return }
         let journal = try JSONDecoder().decode(Journal.self, from: Data(contentsOf: journalURL))
-        for name in journal.names ?? Self.firstNames {
+        let names = journal.names ?? Self.firstNames
+        guard Set(names).isSubset(of: localNames + ["audio"]) else { throw Failure.invalid }
+        for name in names {
             let url = directory.appending(path: name + ".json")
             if let data = journal.files[name] {
                 try data.write(to: url, options: .atomic)
@@ -86,12 +102,26 @@ extension Store {
         if history.first?.profile != profile {
             try backups.save([Backup(id: Date(), profile: profile)] + history.prefix(4), as: "settings")
         }
+        try transaction(names: localNames, commit)
+    }
+
+    public func saveAudio<A: Codable, B: Codable>(_ audio: A, shortcuts: B) throws {
+        try transaction(names: ["audio", "shortcuts"]) { writer in
+            try writer.save(audio, as: "audio")
+            try writer.save(shortcuts, as: "shortcuts")
+        }
+    }
+
+    private func transaction(names: [String], _ commit: (Store) throws -> Void) throws {
+        guard !FileManager.default.fileExists(atPath: journalURL.path) else {
+            throw Failure.message("Restart Capeshift to recover the interrupted settings change.")
+        }
         var files = [String: Data]()
-        for name in localNames {
+        for name in names {
             do { files[name] = try Data(contentsOf: directory.appending(path: name + ".json")) }
             catch CocoaError.fileReadNoSuchFile { continue }
         }
-        try JSONEncoder().encode(Journal(files: files, names: localNames)).write(to: journalURL, options: .atomic)
+        try JSONEncoder().encode(Journal(files: files, names: names)).write(to: journalURL, options: .atomic)
         do {
             var writer = self
             writer.committing = true

@@ -4,6 +4,8 @@ This document describes the module boundaries, behavior, and sync format of the 
 
 See [Mouse settings](MOUSE.md) for the MX Master 4 design, migration and validation status.
 
+See [Audio switching and microphone controls](AUDIO.md) for audio switching, implementation status and planned extensions.
+
 ## Modules
 
 Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and a Swift package (`Modules/`). It uses no external libraries.
@@ -212,7 +214,8 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | File | Contents | Sync |
 |---|---|---|
 | `search.json` | Web search, switching to English input on open | On by default |
-| `shortcuts.json` | Keys for commands, apps, and Apple shortcuts | On by default, except Apple shortcuts |
+| `shortcuts.json` | Keys for commands, apps, and Apple shortcuts | On by default, except Apple shortcuts and Audio commands |
+| `audio.json`, `audio-bindings.json` | Audio preferences, linked devices and device labels | Local only |
 | `snippets.json` | Snippets, excluded apps, whether automatic expansion is on | Optional, except the on/off state |
 | `quicklinks.json` | Links | Optional |
 | `remaps.json` | Key remapping rules and whether remapping is on | Optional, except the on/off state |

@@ -7,6 +7,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case mouse = "Mouse"
     case sync = "Sync"
     case search = "Search"
+    case audio = "Audio"
     case windows = "Windows"
     case calendar = "Calendar"
     case browsers = "Browsers"
@@ -17,7 +18,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
 
     static let main: [Self] = [.general, .commands, .keyboard, .mouse, .sync]
     static let features: [Self] = [
-        .search, .windows, .calendar, .browsers, .clipboard, .snippets, .quicklinks, .assistant,
+        .search, .windows, .audio, .calendar, .browsers, .clipboard, .snippets, .quicklinks, .assistant,
     ]
 
     public var id: Self { self }
@@ -30,6 +31,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .mouse: "computermouse.fill"
         case .sync: "arrow.triangle.2.circlepath"
         case .search: "magnifyingglass"
+        case .audio: "waveform"
         case .windows: "rectangle.split.2x1.fill"
         case .calendar: "calendar"
         case .browsers: "globe"
@@ -44,6 +46,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     var summary: String? {
         switch self {
         case .search: "Choose how the palette opens and searches the web."
+        case .audio: "Choose speakers and a microphone, or switch both together."
         case .windows: "Arrange windows with a shortcut or from the palette."
         case .calendar: "See your next event and join meetings as they start."
         case .browsers: "Open each link in the right browser or Chrome profile."
@@ -64,6 +67,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .keyboard: ["Enable Key Remapping", "Rules", "Enable F18 Layer"]
         case .sync: ["Sync on This Mac", "Create Sync Folder", "Connect Existing Folder", "Local Backups"]
         case .search: ["Input Mode on Open", "Web Search", "Default Engine", "Search Keywords"]
+        case .audio: ["Output", "Input", "Linked Devices", "Audio Profiles", "Default Volume", "Push to Talk", "Push to Mute", "Microphone Mute", "Favorites", "Speak Device Changes", "Show Notifications"]
         case .windows: ["Enable Window Commands", "Assign Magnet Shortcuts"]
         case .calendar: ["Show Upcoming Events", "Show in Menu Bar"]
         case .browsers: ["Set as Default", "Open Links In", "Shown in Prompt", "Chrome Profiles", "Rules"]
@@ -82,6 +86,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     /// Other names the search finds the page by, such as those of earlier pages. It doesn't show them.
     private var formerNames: [String] {
         switch self {
+        case .audio: ["Sound", "Speakers", "Headphones"]
         case .general: ["Privacy", "Permissions"]
         case .commands, .windows: ["Shortcuts"]
         case .keyboard: ["Key Remapping", "Key Layer"]

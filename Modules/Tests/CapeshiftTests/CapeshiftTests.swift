@@ -198,6 +198,8 @@ final class CapeshiftTests: XCTestCase {
         // An answer that arrives later takes the untouched selection, but not one the user moved.
         let web = Candidate(open, id: "web"), other = Candidate(open, id: "other")
         XCTAssertEqual(Palette.selection(0, on: "web", in: [link, web]), 0)
+        XCTAssertEqual(Palette.selection(0, on: "web", in: [link, web], scoped: true), 1)
+        XCTAssertEqual(Palette.selection(0, on: "web", in: [link], scoped: true), -1)
         XCTAssertEqual(Palette.selection(1, on: "other", in: [link, web, other]), 2)
         launcher.preferences.mode = .off
         XCTAssertEqual(launcher.search("g foo", commands: [], value: .none, keyword: link).map(\.id), ["link"])
@@ -1097,7 +1099,206 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(displayable("a\n\nb"), "a\n\nb")
     }
 
-    @MainActor func testSystemCommands() {
+    @MainActor func testMicrophoneHold() throws {
+        let mic = Microphone()
+        var muted = false, down = false, current = true
+        mic.registration = { 1 }
+        mic.keyDown = { down }
+        mic.endpoint = { MicrophoneEndpoint(name: "Test", current: { current }, read: { muted }, write: { muted = $0 }) }
+        try mic.arm(.talk)
+        mic.handle(true)
+        XCTAssertEqual(mic.mode, .talk)
+        XCTAssertTrue(muted)
+        down = true
+        mic.handle(true)
+        mic.handle(true)
+        XCTAssertFalse(muted)
+        down = false
+        mic.handle(false)
+        XCTAssertTrue(muted)
+        down = true
+        mic.handle(true)
+        down = false
+        mic.primaryDown = { true }
+        mic.check()
+        XCTAssertTrue(muted)
+        mic.handle(false)
+        XCTAssertEqual(mic.mode, .talk)
+        mic.interrupt("Sleep")
+        XCTAssertNotNil(mic.warning)
+        muted = false
+        try mic.arm(.mute)
+        down = true
+        mic.handle(true)
+        XCTAssertTrue(muted)
+        down = false
+        mic.check()
+        mic.check()
+        XCTAssertTrue(muted)
+        mic.handle(false)
+        XCTAssertEqual(mic.mode, .mute)
+        XCTAssertFalse(muted)
+        down = true
+        mic.handle(true)
+        mic.primaryDown = { false }
+        down = false
+        mic.check()
+        mic.check()
+        mic.handle(false)
+        XCTAssertTrue(muted)
+        XCTAssertEqual(mic.mode, .mute)
+        down = true
+        mic.handle(true)
+        down = false
+        mic.handle(false)
+        XCTAssertFalse(muted)
+        down = true
+        mic.handle(true)
+        current = false
+        mic.handle(false)
+        XCTAssertTrue(muted)
+        XCTAssertNil(mic.mode)
+
+        var writes = [Bool]()
+        mic.endpoint = { MicrophoneEndpoint(name: "Slow", current: { true }, read: { muted }, write: { writes.append($0) }) }
+        down = false
+        try mic.arm(.talk)
+        down = true
+        mic.handle(true)
+        mic.check()
+        down = false
+        mic.handle(false)
+        XCTAssertEqual(writes, [false, true])
+        mic.check()
+        down = true
+        mic.handle(true)
+        muted = false
+        mic.check()
+        muted = true
+        mic.check()
+        mic.check()
+        XCTAssertEqual(writes, [false, true, false])
+        muted = false
+        mic.check()
+        down = false
+        mic.handle(false)
+        muted = true
+        mic.check()
+        mic.check()
+        XCTAssertEqual(mic.mode, .talk)
+        XCTAssertEqual(mic.muted, true)
+        mic.stop()
+    }
+
+    func testAudioProfiles() async throws {
+        actor Devices: AudioRouting {
+            var speaker = "old"
+            var steps: Float = 16
+            func useCoarseSteps() { steps = 4 }
+            var volume: Float = 0.75
+            var gain: Float = 0.5
+            func inventory() -> [AudioRoute] {
+                [AudioRoute(uid: "old", name: "Old", direction: .output, current: speaker == "old"),
+                 AudioRoute(uid: "new", name: "New", direction: .output, current: speaker == "new", supportsVolume: true),
+                 AudioRoute(uid: "mic", name: "Mic", direction: .input, current: true, supportsVolume: true)]
+            }
+            func select(_ direction: AudioDirection, uid: String) async throws -> String {
+                if direction == .output { speaker = uid }
+                return uid
+            }
+            func level(_ route: AudioRoute) -> Float { route.direction == .input ? gain : volume }
+            func setLevel(_ value: Float, on route: AudioRoute) throws {
+                if route.direction == .input {
+                    gain = value
+                    if value > 0.7 { throw Failure.invalid }
+                } else { volume = (value * steps).rounded() / steps }
+            }
+        }
+        let hardware = Devices()
+        var profile = AudioLink(title: " Desk ", output: "new", input: "mic")
+        profile.outputLevel = 28
+        profile.inputLevel = 80
+        var preferences = AudioPreferences()
+        try preferences.store(profile)
+        XCTAssertEqual(preferences.links.first?.title, "Desk")
+        XCTAssertThrowsError(try preferences.store(AudioLink(title: "desk", output: "new", input: nil)))
+        do { try await hardware.apply(profile, levels: [:]); XCTFail("Input write should fail") } catch {}
+        let reverted = await hardware.speaker, restored = await hardware.volume
+        XCTAssertEqual(reverted, "old")
+        XCTAssertEqual(restored, 0.75)
+        let oldGain = await hardware.gain
+        XCTAssertEqual(oldGain, 0.5)
+        profile.input = "missing"
+        do {
+            try await hardware.apply(profile, levels: [:]) { XCTFail("Preflight must precede hold cancellation") }
+            XCTFail("Device missing")
+        } catch {}
+        profile.input = nil
+        let key = await hardware.inventory()[1].id
+        try await hardware.apply(profile, levels: [key: 40])
+        let level = await hardware.volume
+        XCTAssertEqual(level, 0.25)
+        profile.outputLevel = nil
+        try await hardware.apply(profile, levels: [key: 40])
+        let fallback = await hardware.volume
+        XCTAssertEqual(fallback, 0.375)
+        await hardware.useCoarseSteps()
+        try await hardware.apply(profile, levels: [key: 75])
+        try await hardware.apply(profile, levels: [key: 37])
+        let coarse = await hardware.volume
+        XCTAssertEqual(coarse, 0.25)
+    }
+
+    @MainActor func testSystemCommands() async throws {
+        let output = AudioRoute(uid: "a/b", name: "Headset", direction: .output)
+        let input = AudioRoute(uid: "a/b", name: "Headset", direction: .input)
+        let other = AudioRoute(uid: "other", name: "Headset", direction: .output)
+        XCTAssertNotEqual(output.candidate.id, input.candidate.id)
+        XCTAssertNotEqual(output.candidate.id, other.candidate.id)
+        XCTAssertEqual(output.candidate.id, AudioRoute(uid: "a/b", name: "New", direction: .output).candidate.id)
+        XCTAssertTrue(output.candidate.allowsShortcut)
+        XCTAssertEqual(output.candidate.info.id, "audio.setOutput")
+        XCTAssertEqual(input.candidate.info.id, "audio.setInput")
+        var active = output
+        active.current = true
+        active.relatedInput = input.uid
+        let devices = AudioDevices.ordered([other, active, input])
+        let pairs = AudioDevices.related(in: devices)
+        XCTAssertEqual(pairs.map(\.output), [output.uid])
+        XCTAssertTrue(AudioDevices.related(in: [active, other]).isEmpty)
+        XCTAssertEqual(pairs.first?.id, AudioDevices.related(in: [input, active]).first?.id)
+        XCTAssertTrue(devices[0].current)
+        XCTAssertEqual(Set(devices.map { $0.name }).count, 3)
+        let audio = AudioDevices()
+        let legacy = try JSONDecoder().decode(AudioLabels.self, from: JSONEncoder().encode([output, input]))
+        audio.restore(legacy, bound: [output.candidate.id])
+        XCTAssertEqual(audio.shortcutTargets.map(\.id), [Microphone.shortcut.id, output.candidate.id])
+        XCTAssertTrue(audio.candidates.isEmpty)
+        XCTAssertFalse(audio.contains(output.candidate))
+        let pair = try XCTUnwrap(pairs.first).candidate
+        let labels = AudioLabels(titles: [pair.id: pair.info.title])
+        audio.restore(try JSONDecoder().decode(AudioLabels.self, from: JSONEncoder().encode(labels)), bound: [pair.id])
+        XCTAssertEqual(audio.shortcutTargets.last?.id, pair.id)
+        XCTAssertEqual(audio.shortcutTargets.last?.info.title, pair.info.title + " · Disconnected")
+        var failed = false
+        audio.saveLabels = { _ in throw Failure.invalid }
+        audio.labelError = { _ in failed = true }
+        audio.restore(labels, bound: [], mouse: [pair.id])
+        audio.remember([])
+        XCTAssertEqual(audio.shortcutTargets.last?.info.title, pair.info.title + " · Disconnected")
+        XCTAssertFalse(failed)
+        audio.rememberMouse([])
+        XCTAssertTrue(failed)
+        XCTAssertEqual(audio.shortcutTargets.map(\.id), [Microphone.shortcut.id])
+        audio.choose = { _, _ in XCTAssertTrue(Thread.isMainThread) }
+        audio.openSettings = { XCTAssertTrue(Thread.isMainThread) }
+        let runtime = Runtime(audio.actions, workflows: [], authorize: { false })
+        for command in ["audio.chooseOutput", "audio.chooseInput", "audio.settings"] {
+            _ = try await runtime.execute(command, context: Invocation(display: 0, frontPID: nil))
+        }
+        audio.save = { _ in throw Failure.invalid }
+        XCTAssertThrowsError(try audio.update { $0.speak = true })
+        XCTAssertFalse(audio.preferences.speak)
         let infos = SystemCommand.allCases.map(\.info)
         for info in infos {
             XCTAssertNotNil(NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil), info.id)
@@ -3846,6 +4047,7 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(Set(SettingsPage.main + SettingsPage.features), Set(SettingsPage.allCases))
         XCTAssertEqual(
             SettingsPage.matches("magnet"), [SettingsMatch(page: .windows, setting: "Assign Magnet Shortcuts")])
+        XCTAssertEqual(SettingsPage.matches("linked devices").map(\.page), [.audio])
         XCTAssertTrue(SettingsPage.matches("  ").isEmpty)
         XCTAssertEqual(
             SettingsPage.matches("summarize").map(\.page), [.assistant])
@@ -4105,6 +4307,16 @@ final class CapeshiftTests: XCTestCase {
         first.disconnect()
         XCTAssertEqual(try SyncFolder(url: folder).coordinated(), final)
         try store.save("before", as: "search")
+
+        let directory = root.appending(path: "audio-local")
+        let local = Store(directory: directory)
+        try local.save("old", as: "audio")
+        try local.save(42, as: "shortcuts")
+        XCTAssertThrowsError(try local.saveAudio("new", shortcuts: "wrong"))
+        XCTAssertEqual(try local.load("audio", default: ""), "old")
+        try Data("{".utf8).write(to: directory.appending(path: "audio-bindings.json"))
+        _ = try local.loadAudioLabels(default: AudioLabels())
+        try local.save(AudioLabels(), as: "audio-bindings")
 
         // A failed change restores every file. One interrupted in the first version leaves the newer files alone.
         try store.save("before", as: "snippets")

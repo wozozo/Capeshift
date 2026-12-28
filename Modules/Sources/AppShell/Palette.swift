@@ -23,11 +23,13 @@ import SwiftUI
 
     public func show(
         _ value: Value, _ invocation: Invocation, warning: String? = nil,
-        webEnabled: Bool = true, startInEnglish: Bool = false
+        webEnabled: Bool = true, startInEnglish: Bool = false,
+        scope: String? = nil, choices: ((String) -> [Candidate])? = nil,
+        emptyMessage: @escaping () -> String? = { nil }
     ) {
         if panel != nil {
             hide()
-            if value.kind == .none { return }
+            if value.kind == .none && choices == nil { return }
         }
         guard let window = KeyPanel.make(on: invocation.display) else { return }
         window.delegate = self
@@ -36,8 +38,9 @@ import SwiftUI
             self?.configure(nil)
         }
         let content = PaletteView(
-            value: value, warning: warning, webEnabled: webEnabled, updates: updates, search: search, shortcut: key,
-            status: status, typed: typed,
+            value: value, warning: warning, webEnabled: webEnabled, scope: scope, updates: updates,
+            search: choices.map { rows in { query, _ in rows(query) } } ?? search, shortcut: key,
+            status: choices == nil ? status : { _ in emptyMessage() }, typed: choices == nil ? typed : { _ in },
             execute: { [weak self] item in
                 self?.hide()
                 self?.run(item, invocation)
@@ -65,8 +68,9 @@ import SwiftUI
     }
 
     /// The row to select after the results change. The first row stays selected, so a new answer above it is used.
-    static func selection(_ index: Int, on id: String?, in items: [Candidate]) -> Int {
-        index == 0 ? 0 : items.firstIndex { $0.id == id } ?? 0
+    static func selection(_ index: Int, on id: String?, in items: [Candidate], scoped: Bool = false) -> Int {
+        if scoped { return items.firstIndex { $0.id == id } ?? -1 }
+        return index == 0 ? 0 : items.firstIndex { $0.id == id } ?? 0
     }
 
     public func windowDidResignKey(_ notification: Notification) { hide() }
@@ -76,6 +80,7 @@ private struct PaletteView: View {
     @State var value: Value
     @State var warning: String?
     let webEnabled: Bool
+    let scope: String?
     let updates: PassthroughSubject<String?, Never>
     let search: (String, Value) -> [Candidate]
     let shortcut: (String) -> String?
@@ -109,8 +114,8 @@ private struct PaletteView: View {
                 }
                 SearchField(
                     query: $query,
-                    placeholder: webEnabled && value.kind == .none
-                        ? "Search apps, commands, and the web" : "Search apps and commands",
+                    placeholder: scope ?? (webEnabled && value.kind == .none
+                        ? "Search apps, commands, and the web" : "Search apps and commands"),
                     move: move, accept: accept, cancel: escape)
                     .padding(.leading, 2).frame(height: 24).offset(y: 1)
                 Button { settings(nil) } label: {
@@ -157,8 +162,8 @@ private struct PaletteView: View {
                                     } else if offset == 1 && items[0].card != nil {
                                         section("Search Results").padding(.top, 4)
                                     } else if offset == 0 {
-                                        section(grouped ? (item.icon == nil ? "Commands" : "Applications")
-                                            : value.kind == .image ? "Image Actions" : "Search Results")
+                                        section(scope ?? (grouped ? (item.icon == nil ? "Commands" : "Applications")
+                                            : value.kind == .image ? "Image Actions" : "Search Results"))
                                     } else if grouped && item.icon != nil && items[offset - 1].icon == nil {
                                         section("Applications").padding(.top, 4)
                                     }
@@ -191,7 +196,8 @@ private struct PaletteView: View {
             warning = notice
             let selected = current?.id
             find()
-            index = Palette.selection(index, on: selected, in: items)
+            index = Palette.selection(index, on: selected, in: items, scoped: scope != nil)
+            if current == nil { actions = false }
         }
         .onChange(of: query) { _, _ in reload() }
     }
@@ -240,7 +246,9 @@ private struct PaletteView: View {
             configureSelected.toggle()
             return
         }
-        if !items.isEmpty { index = (index + delta + items.count) % items.count }
+        guard !items.isEmpty else { return }
+        if index < 0 { index = delta > 0 ? 0 : items.count - 1 }
+        else { index = (index + delta + items.count) % items.count }
     }
     private func accept() {
         guard let current else { return }
@@ -254,7 +262,7 @@ private struct PaletteView: View {
         if let fill = item.fill { query = fill } else { execute(item) }
     }
     private func escape() {
-        if actions { actions = false } else if !query.isEmpty { query = "" } else { dismiss() }
+        if actions { actions = false } else if scope == nil && !query.isEmpty { query = "" } else { dismiss() }
     }
 }
 

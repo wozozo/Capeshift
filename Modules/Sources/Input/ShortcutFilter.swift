@@ -6,10 +6,11 @@ enum ShortcutCategory: String, CaseIterable, Identifiable {
     case ai = "AI Commands"
     case capeshift = "Capeshift"
     case window = "Window"
+    case audio = "Audio"
     case system = "System"
 
     /// The window commands have a page of their own.
-    static let commandsPage: [Self] = [.applications, .shortcuts, .ai, .capeshift, .system]
+    static let commandsPage: [Self] = [.applications, .shortcuts, .ai, .capeshift, .audio, .system]
 
     var id: Self { self }
 

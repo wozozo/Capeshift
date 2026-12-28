@@ -126,20 +126,20 @@ import IOKit.hidsystem
     // MARK: Sound
 
     private func toggleMute() throws {
-        let output = try AudioOutput()
+        let output = try AudioControl()
         let muted = try !output.muted()
         try output.setMuted(muted)
         notice(muted ? "Muted" : "Unmuted")
     }
 
     private func stepVolume(_ steps: Int) throws {
-        try setVolume(steppedVolume(AudioOutput().volume(), by: steps), unmute: steps > 0)
+        try setVolume(steppedVolume(AudioControl().volume(), by: steps), unmute: steps > 0)
     }
 
     private func setVolume(_ value: Float) throws { try setVolume(value, unmute: value > 0) }
 
     private func setVolume(_ value: Float, unmute: Bool) throws {
-        let output = try AudioOutput()
+        let output = try AudioControl()
         try output.setVolume(value)
         // Some devices have a volume but no mute control.
         if unmute, (try? output.muted()) == true { try output.setMuted(false) }

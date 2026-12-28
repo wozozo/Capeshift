@@ -261,7 +261,7 @@ import SwiftUI
                 Menu("Capeshift Command") {
                     ForEach(
                         keys.targets.filter {
-                            $0.info.input == .none && $0.value.kind == .none && keys.isEnabled($0.id)
+                            keys.canAssignToMouse($0)
                         }, id: \.id
                     ) { item in
                         Button(item.info.title) { assign(button, .command(item.id)) }

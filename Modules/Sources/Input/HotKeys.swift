@@ -98,6 +98,17 @@ public struct Shortcut: Codable, Equatable {
         return name.count == 1 ? name : nil
     }
 
+    var primaryDown: Bool {
+        guard let code = CGKeyCode(exactly: key) else { return false }
+        return CGEventSource.keyState(.hidSystemState, key: code)
+    }
+
+    var physicallyDown: Bool {
+        guard primaryDown else { return false }
+        let flags = NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.hidSystemState).rawValue))
+        return Self.parts.allSatisfy { modifiers & UInt32($0.1) == 0 || flags.contains($0.0) }
+    }
+
     static func hasCommandModifier(_ event: NSEvent) -> Bool {
         !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
     }
@@ -146,6 +157,50 @@ public struct Shortcut: Codable, Equatable {
     /// Lets a visible panel use its own keys before a global shortcut runs.
     public var intercept: (Shortcut) -> Bool = { _ in false }
     public var reservedBy: (Shortcut) -> String? = { _ in nil }
+    public var holdID: String?
+    public var holdChanged: (Bool) -> Void = { _ in }
+    public var cancelHold: () -> Void = {}
+    private var pressedToken: UInt32?
+
+    public var holdRegistration: UInt32? {
+        guard let holdID, handles[holdID] != nil, recording == nil, !IsSecureEventInputEnabled() else { return nil }
+        return ids.first { $0.value == holdID }?.key
+    }
+
+    public var holdPrimaryDown: Bool {
+        guard let holdID else { return false }
+        return bindings[holdID]?.primaryDown == true
+    }
+
+    public var holdDown: Bool {
+        guard let holdID else { return false }
+        return bindings[holdID]?.physicallyDown == true
+    }
+
+    private func receive(_ token: UInt32, down: Bool) {
+        guard let id = ids[token] else { return }
+        guard id == holdID else {
+            if down { pressed(id) }
+            return
+        }
+        if down {
+            if recording != nil { pressed(id); return }
+            guard pressedToken == nil, token == holdRegistration else { return }
+            pressedToken = token
+        } else {
+            guard pressedToken == token else { return }
+            pressedToken = nil
+        }
+        holdChanged(down)
+    }
+
+    public func resetHoldKey() { pressedToken = nil }
+
+    private func stopHold() {
+        pressedToken = nil
+        cancelHold()
+    }
+
     private let save: (Bindings) throws -> Void
     private let saveDisabled: (Set<String>) throws -> Void
     private let send: (String) -> Void
@@ -160,7 +215,9 @@ public struct Shortcut: Codable, Equatable {
         self.saveDisabled = saveDisabled
         self.send = send
         bindings = initial
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var specs = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         InstallEventHandler(
             GetApplicationEventTarget(),
             { _, event, pointer in
@@ -172,10 +229,10 @@ public struct Shortcut: Codable, Equatable {
                 guard status == noErr, key.signature == 0x534B_3330 else { return OSStatus(eventNotHandledErr) }
                 MainActor.assumeIsolated {
                     let owner = Unmanaged<HotKeys>.fromOpaque(pointer).takeUnretainedValue()
-                    if let id = owner.ids[key.id] { owner.pressed(id) }
+                    owner.receive(key.id, down: GetEventKind(event) == kEventHotKeyPressed)
                 }
                 return noErr
-            }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
+            }, 2, &specs, Unmanaged.passUnretained(self).toOpaque(), &handler)
         updateTargets(available)
     }
 
@@ -187,6 +244,7 @@ public struct Shortcut: Codable, Equatable {
             unique.append(item)
         }
         for id in lookup.keys where available[id] == nil {
+            if id == holdID { stopHold() }
             if let old = handles.removeValue(forKey: id) { UnregisterEventHotKey(old) }
             errors[id] = nil
             if recording == id { stopRecording() }
@@ -217,6 +275,7 @@ public struct Shortcut: Codable, Equatable {
         let next = on ? disabled.subtracting(changed) : disabled.union(changed)
         guard next != disabled else { return }
         try saveDisabled(next)
+        if let holdID, next.contains(holdID) { stopHold() }
         disabled = next
         for id in next {
             if let handle = handles.removeValue(forKey: id) { UnregisterEventHotKey(handle) }
@@ -261,6 +320,12 @@ public struct Shortcut: Codable, Equatable {
         }
         ids[serial] = id
         return ref
+    }
+
+    public var acceptsBoundCommand: (Candidate) -> Bool = { _ in false }
+
+    public func canAssignToMouse(_ item: Candidate) -> Bool {
+        item.id != holdID && isEnabled(item.id) && ((item.info.input == .none && item.value.kind == .none) || acceptsBoundCommand(item))
     }
 
     var missingApplications: [String] {
@@ -349,6 +414,7 @@ public struct Shortcut: Codable, Equatable {
             ids = previousIDs
             throw error
         }
+        if let holdID, next[holdID] != bindings[holdID] { stopHold() }
         for (token, id) in previousIDs where reassigned[token] == nil {
             if let handle = handles[id] { UnregisterEventHotKey(handle) }
         }
@@ -409,6 +475,7 @@ public struct Shortcut: Codable, Equatable {
             }
             throw error
         }
+        if id == holdID { stopHold() }
         if let old = handles[id] { UnregisterEventHotKey(old) }
         ids = ids.filter { $0.value != id || (newRef != nil && $0.key == serial) }
         handles[id] = newRef
@@ -428,6 +495,7 @@ public struct Shortcut: Codable, Equatable {
         let previous = recording
         stopRecording()
         guard previous != id, lookup[id] != nil, isEnabled(id) else { return }
+        stopHold()
         recording = id
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.recording != nil else { return event }
@@ -453,6 +521,14 @@ public struct Shortcut: Codable, Equatable {
     }
 
     /// Removes the shortcut of an item that is about to be deleted. Does nothing without one.
+    public func release(_ id: String, commit: (Bindings?) throws -> Void) throws {
+        if recording == id { stopRecording() }
+        guard hasBinding(id) else { return try commit(nil) }
+        var next = bindings
+        next[id] = nil
+        try replaceBindings(next) { try commit(next) }
+    }
+
     public func release(_ id: String) throws {
         if recording == id { stopRecording() }
         if hasBinding(id) { try change(id, nil) }

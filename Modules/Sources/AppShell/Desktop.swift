@@ -40,6 +40,15 @@ private final class RecognitionPanel: NSPanel {
     /// The shortcut to show beside a command in the menu.
     public var menuKey: (String) -> (key: String, modifiers: NSEvent.ModifierFlags)? = { _ in nil }
 
+    public var audioProfiles: () -> [Candidate] = { [] }
+
+    public func microphoneIndicator(_ symbol: String?, description: String) {
+        status.button?.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: description) }
+            ?? .capeshiftMark
+        status.button?.toolTip = symbol == nil ? nil : description
+        status.button?.setAccessibilityLabel(symbol == nil ? "Capeshift" : description)
+    }
+
     /// Builds the menu with a divider between sections. Commands with a group go into a submenu.
     public func install(_ sections: [[Descriptor]]) {
         status.button?.image = .capeshiftMark
@@ -58,7 +67,7 @@ private final class RecognitionPanel: NSPanel {
                     submenu.delegate = self
                     let entry = menu.addItem(withTitle: group, action: nil, keyEquivalent: "")
                     entry.image = NSImage(
-                        systemSymbolName: group == "System" ? "gearshape.2" : "macwindow", accessibilityDescription: nil)
+                        systemSymbolName: group == "Audio" ? "waveform" : group == "System" ? "gearshape.2" : "macwindow", accessibilityDescription: nil)
                     entry.submenu = submenu
                 }
                 if item.startsSection { submenu.addItem(.separator()) }
@@ -73,18 +82,31 @@ private final class RecognitionPanel: NSPanel {
         status.menu = menu
     }
 
-    private func add(_ item: Descriptor, to menu: NSMenu) {
+    private func add(_ item: Descriptor, to menu: NSMenu, id: String? = nil) {
         let entry = menu.addItem(withTitle: item.title, action: #selector(choose(_:)), keyEquivalent: "")
         if !item.symbol.isEmpty {
             entry.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
         }
         entry.target = self
-        entry.representedObject = item.id
+        entry.representedObject = id ?? item.id
     }
 
     /// Shortcuts can change in the settings after the menu is built.
     public func menuNeedsUpdate(_ menu: NSMenu) {
         pauseItem.isHidden = !mouseEnabled()
+        if menu.title == "Audio" {
+            for item in menu.items where item.tag == 1 { menu.removeItem(item) }
+            let profiles = audioProfiles()
+            if !profiles.isEmpty {
+                let divider = NSMenuItem.separator()
+                divider.tag = 1
+                menu.addItem(divider)
+                for profile in profiles {
+                    add(profile.info, to: menu, id: profile.id)
+                    menu.items.last?.tag = 1
+                }
+            }
+        }
         for entry in menu.items {
             guard let id = entry.representedObject as? String else { continue }
             let shortcut = menuKey(id)
@@ -144,6 +166,11 @@ private final class RecognitionPanel: NSPanel {
         window.delegate = self
         settings = window
         bringForward(window)
+    }
+
+    public func closeSettings(ifShowing page: SettingsPage) {
+        guard navigation.page == page, let settings, settings.isVisible, settings.attachedSheet == nil else { return }
+        settings.performClose(nil)
     }
 
     /// Opens the chat window, or brings it to the front. The content is built only once, so it keeps its state.
@@ -255,13 +282,30 @@ private final class RecognitionPanel: NSPanel {
             toast?.orderOut(nil)
             toast = nil
             showingLayer = false
+            showPendingAudio()
         }
     }
 
     private var showingLayer = false
+    private var showingError = false
+    private var pendingAudio = [String]()
+
+    private func showPendingAudio() {
+        guard !pendingAudio.isEmpty else { return }
+        let message = pendingAudio.joined(separator: "\n")
+        pendingAudio.removeAll()
+        notice(message)
+    }
+
+    public func audioNotice(_ message: String) {
+        if showingError || showingLayer {
+            if pendingAudio.last != message { pendingAudio.append(message) }
+        } else { notice(message) }
+    }
 
     public func notice(_ message: String, error: Bool = false, persistent: Bool = false) {
         showingLayer = persistent
+        showingError = error
         timeout?.cancel()
         toast?.orderOut(nil)
         let content = NSHostingView(
@@ -287,6 +331,8 @@ private final class RecognitionPanel: NSPanel {
             if !Task.isCancelled {
                 window.orderOut(nil)
                 toast = nil
+                showingError = false
+                showPendingAudio()
             }
         }
     }

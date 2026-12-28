@@ -98,7 +98,7 @@ public struct ShortcutSettings: View {
                     case .shortcuts: Text("Run a shortcut from the Shortcuts app.")
                     case .ai: Text("Run an AI command you created.")
                     case .capeshift: Text("Run a Capeshift command from any application.")
-                    case .window, .system: EmptyView()
+                    case .window, .audio, .system: EmptyView()
                     }
                 }.font(.callout).foregroundStyle(.secondary)
                 ShortcutSwitchMessage(error: switchError, source: category)

@@ -63,6 +63,7 @@ struct CapeshiftApp: App {
     private let overlay = OverlayController()
     private let windows = WindowLayout()
     private let system = SystemCommands()
+    private let audio = AudioDevices()
     private let confirmation = ConfirmationPanel()
     private var history: ClipboardHistory!
     private var watcher: ClipboardWatcher!
@@ -133,7 +134,7 @@ struct CapeshiftApp: App {
         guard value.kind == .none else { return launcher.search(query, commands: runtime.catalog, value: value) }
         let found = quicklinks.matches(query)
         let matches = launcher.search(
-            query, commands: runtime.catalog, value: value, links: found.links + appleShortcuts.candidates + aiCommands.candidates,
+            query, commands: runtime.catalog, value: value, links: found.links + appleShortcuts.candidates + aiCommands.candidates + audio.candidates,
             keyword: found.keyword, named: found.named)
         guard query.isEmpty else {
             guard case .answer(let answer) = Calculator.answer(query, rates: rates.rates) else { return matches }
@@ -276,7 +277,7 @@ struct CapeshiftApp: App {
                 camera.action, camera.choiceAction, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
                 openQuicklink, runAppleShortcut,
-            ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions, workflows: workflows
+            ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions + audio.actions, workflows: workflows
         ) {
             await MainActor.run { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
         }
@@ -313,6 +314,11 @@ struct CapeshiftApp: App {
             issues.append(error.localizedDescription)
         }
         bindings[settings.id] = nil
+        var labels = AudioLabels()
+        do { labels = try store.loadAudioLabels(default: labels) }
+        catch { issues.append(error.localizedDescription) }
+        audio.saveLabels = { [store] in try store.save($0, as: "audio-bindings") }
+        audio.labelError = { [weak self] in self?.desktop.notice($0, error: true) }
         var disabled = Set<String>()
         do { disabled = try store.load("disabled", default: disabled) } catch {
             issues.append(error.localizedDescription)
@@ -321,6 +327,7 @@ struct CapeshiftApp: App {
             bindings, available: shortcutTargets, disabled: disabled,
             save: { [weak self, store] in
                 try store.save($0, as: "shortcuts")
+                self?.audio.remember(Set($0.keys))
                 self?.sync.changed()
             },
             saveDisabled: { [store, launcher] in
@@ -359,6 +366,7 @@ struct CapeshiftApp: App {
         }
         remapper.onFailure = { [weak self] message in self?.desktop.notice(message, error: true) }
         remapper.restore()
+        var mouseCommands = Set<String>()
         do {
             let recovery = try store.load("mouse-recovery", default: MouseRecovery())
             // Restore hardware independently of a damaged profile. Never save the fallback over it.
@@ -368,22 +376,31 @@ struct CapeshiftApp: App {
                 return saved
             }
             if case .failure(let error) = profile { issues.append(error.localizedDescription) }
+            let mousePreferences = (try? profile.get()) ?? MousePreferences()
+            mouseCommands = mousePreferences.commandIDs
             mouse = try MouseController(
-                (try? profile.get()) ?? MousePreferences(), recovery: recovery, monitor: monitor,
-                save: { [store] value in
+                mousePreferences, recovery: recovery, monitor: monitor,
+                save: { [store, audio] value in
                     _ = try profile.get()
                     try store.save(value, as: "mouse")
+                    audio.rememberMouse(value.commandIDs)
                 },
                 journal: { [store] in try store.save($0, as: "mouse-recovery") },
                 recording: { [weak self] in self?.keys.recording != nil || self?.remapper.recording == true },
                 command: { [weak self] id in
-                    guard let self, !keys.disabled.contains(id), let item = keys.target(id),
-                        item.info.input == .none, item.value.kind == .none
-                    else { return }
+                    guard let self, !keys.disabled.contains(id) else { return }
+                    guard let item = keys.target(id), keys.canAssignToMouse(item) else {
+                        if AudioDevices.isDeviceTarget(id) {
+                            desktop.notice("Audio device disconnected or profile unavailable.", error: true)
+                        }
+                        return
+                    }
                     trigger(id)
                 })
             mouseSetup = try store.load("mouse-setup", default: Optional<MousePreferences>.none)
         } catch { issues.append(error.localizedDescription) }
+        audio.restore(labels, bound: Set(bindings.keys), mouse: mouseCommands)
+        keys.updateTargets(shortcutTargets)
         desktop.pauseMouse = { [weak self] in self?.mouse?.setEnabled(false) }
         desktop.mouseEnabled = { [weak self] in self?.mouse?.enabled == true }
         startRates()
@@ -394,6 +411,46 @@ struct CapeshiftApp: App {
         startMeetings()
         startAssistant()
         startPages()
+        keys.acceptsBoundCommand = { [audio] in audio.contains($0) }
+        do { audio.load(try store.load("audio", default: AudioPreferences())) }
+        catch { issues.append(error.localizedDescription) }
+        audio.save = { [store] in try store.save($0, as: "audio") }
+        audio.openSettings = { [weak self] in self?.configure(page: .audio) }
+        audio.notice = { [weak self] in self?.desktop.audioNotice($0) }
+        audio.changed = { [weak self] in
+            guard let self else { return }
+            keys.updateTargets(shortcutTargets)
+            palette.refresh(warning: shortcutWarning)
+        }
+        audio.choose = { [weak self] direction, context in
+            guard let self else { return }
+            audio.reload()
+            palette.show(.none, context, warning: shortcutWarning, startInEnglish: launcher.preferences.startInEnglish,
+                scope: "Audio " + direction.label,
+                choices: { [audio, keys] query in
+                    audio.matches(direction, query: query).filter { keys?.disabled.contains($0.id) != true }
+                },
+                emptyMessage: { [audio] in
+                    if let error = audio.error { return error }
+                    return audio.matches(direction, query: "").isEmpty
+                        ? "No available " + direction.rawValue + " devices." : nil
+                })
+        }
+        let microphone = audio.microphone
+        keys.holdID = Microphone.shortcut.id
+        keys.holdChanged = { [weak microphone] in microphone?.handle($0) }
+        keys.cancelHold = { [weak microphone] in microphone?.interrupt("Shortcut settings changed.") }
+        microphone.resetKey = { [weak keys] in keys?.resetHoldKey() }
+        microphone.registration = { [weak keys] in keys?.holdRegistration }
+        microphone.primaryDown = { [weak keys] in keys?.holdPrimaryDown == true }
+        microphone.keyDown = { [weak keys] in keys?.holdDown == true }
+        microphone.alert = { [weak self] in self?.desktop.notice($0, error: true) }
+        microphone.indicator = { [weak self] in self?.desktop.microphoneIndicator($0, description: $1) }
+        desktop.audioProfiles = { [weak self] in
+            guard let self else { return [] }
+            return audio.profileMenu.filter { !self.keys.disabled.contains($0.id) }
+        }
+        audio.start()
         let openedByLink = !earlyLinks.isEmpty
         let openedAtLogin = NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -431,7 +488,9 @@ struct CapeshiftApp: App {
                     entries.count == 1 ? entries[0].1 : nil
                 }
             }.value
-            for command in global where command.allowsShortcut { routes["command:" + command.id] = command.id }
+            for command in global where command.allowsShortcut && !command.id.hasPrefix("audio.") {
+                routes["command:" + command.id] = command.id
+            }
             if recovered { sync.start() }
             palette.refresh(warning: shortcutWarning)
         }
@@ -708,6 +767,7 @@ struct CapeshiftApp: App {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        audio.microphone.stop()
         guard let mouse else { return .terminateNow }
         mouse.terminate { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
@@ -727,7 +787,7 @@ struct CapeshiftApp: App {
 
     private var shortcutTargets: [Candidate] {
         // The AI commands are read after the keys are set up.
-        global.map { Candidate($0) } + launcher.apps + appleShortcuts.candidates + (aiCommands?.candidates ?? [])
+        global.map { Candidate($0) } + launcher.apps + appleShortcuts.candidates + (aiCommands?.candidates ?? []) + audio.shortcutTargets
     }
 
     private var shortcutWarning: String? {
@@ -759,10 +819,24 @@ struct CapeshiftApp: App {
         ) {
             [
                 weak self, keys, layer, remapper, history, library, quicklinks, expander, launcher, raycast, sync, meetings,
-                browsers, assistant, aiCommands, pages
+                browsers, assistant, aiCommands, pages, audio, store
             ] section in
             switch section {
             case .commands: ShortcutSettings(keys)
+            case .audio:
+                AudioSettings(audio, release: { id, next in
+                    try keys.release(id) { shortcuts in
+                        if let shortcuts { try store.saveAudio(next, shortcuts: shortcuts) }
+                        else { try store.save(next, as: "audio") }
+                    }
+                }) {
+                    self?.desktop.closeSettings(ifShowing: .audio)
+                }
+                Section {
+                    CommandShortcuts(keys, ids: [Microphone.shortcut.id, "audio.settings", "audio.chooseOutput", "audio.chooseInput", "audio.toggleInputMute"])
+                } header: { Text("Shortcuts") } footer: {
+                    Text("Microphone mute affects the default input. Apps using another microphone may still hear you. Assign device and linked shortcuts in Apps & Commands → Audio.")
+                }
             case .windows: WindowSettings(keys, preset: Self.magnetShortcuts)
             case .search:
                 SyncedSearchSettings(sync: sync, launcher: launcher) { try self?.saveSearch($0) }

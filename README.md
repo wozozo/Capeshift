@@ -21,6 +21,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 - **Web page summaries**: summarize the page open in Chrome or Safari (needs the [Raycast Companion](https://www.raycast.com/browser-extension) extension and an OpenCode Go API key; the Raycast app isn't needed)
 - **YouTube summaries**: summarize the video open in Chrome or Safari from its captions, with key points and quotes (needs the same extension and API key)
 - **Links and meetings**: open links in a browser or Chrome profile based on rules, see your next event, and join meetings
+- **Audio**: switch the default speakers or microphone, assign shortcuts to connected devices and mute the default input
 - **System commands**: appearance, sleep, screen lock, volume, media playback, Trash, and more
 - **Import and sync**: import from Raycast, and sync settings and chats between Macs through a folder in iCloud Drive or Dropbox
 
@@ -54,6 +55,18 @@ The palette opens when you start the app. After that, press **⌥ Space** or use
 | `g query` | Search Google |
 
 Press ⌘, to open Settings. Assign keys in Apps & Commands, or in Windows for window commands. Clipboard history, snippet expansion, key remapping, translation and summaries, reading web pages, and calendar events are off by default.
+
+### Audio
+
+Type `audio` or a device name in the palette. **Switch Audio Output** and **Switch Audio Input** also appear in the Audio menu. Use ↑ and ↓ to select a device, Return to switch or Escape to cancel. Assign a key in Apps & Commands → Audio or a button in Mouse. Device shortcuts stay on this Mac and work again when the same device reconnects.
+
+Open **Settings → Audio** to choose an output with 1–9, an input with A–I, or a linked pair with ⌘1–9. These keys work on this page. Capeshift groups related devices automatically. Turn off **Change devices immediately** to preview a combination, then use **Link Selection** to save it or **Select Devices** to switch. Settings closes after a successful switch. Stars put favorites first. Capeshift confirms explicit selections even when notifications for external changes are off. Audio preferences and all Audio shortcuts stay on this Mac.
+
+**Toggle Microphone Mute** affects the macOS default input if it supports mute. Check the input in your meeting app if it uses a different device. The app’s own mute indicator may differ. **Toggle Output Mute** controls the speakers.
+
+Use the sliders button beside a device to give it a nickname and a default volume. **New Profile** saves a named combination. Choose **Keep Current** to leave one side alone. A profile volume takes precedence over the device default. Saving a profile does not switch devices. Apply it from Audio settings, the menu bar, the palette or an assigned shortcut.
+
+For **Push to Talk** or **Push to Mute**, record **Hold Microphone Key** under Shortcuts, choose a mode and click **Enable for Session**. Push to Talk starts muted and opens the default microphone only during the press. Push to Mute restores the previous state on normal release. If a release is missed, the microphone stays muted. Press and release the shortcut again to restore the previous state. The menu bar shows the microphone state while enabled and a warning if the mode is interrupted. Releasing a modifier during Push to Talk mutes the input without ending the session. Stopping Push to Talk leaves the microphone muted. Check your mic after sleep, disconnects or an unexpected quit. Hold modes require a writable mute control, a physical shortcut and a new activation after interruption. Test with your meeting app before relying on them.
 
 ### MX Master 4
 

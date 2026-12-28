@@ -46,6 +46,12 @@ public struct MousePreferences: Codable, Equatable {
     public var enabled = false
     var unit: [UInt8]?
     var rules = [String: [String: MouseAction]]()
+    public var commandIDs: Set<String> {
+        Set(rules.values.flatMap { $0.values }.compactMap { action in
+            if case .command(let id) = action { return id }
+            return nil
+        })
+    }
     var apps = [String: String]()
     var vertical = MouseScroll()
     var horizontal = MouseScroll()
