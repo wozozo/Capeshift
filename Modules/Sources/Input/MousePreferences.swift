@@ -59,7 +59,7 @@ public struct MousePreferences: Codable, Equatable {
         return rules[app]?[key] ?? rules[""]?[key] ?? .native
     }
 
-    var valid: Bool {
+    public var valid: Bool {
         guard pointer?.valid != false, unit == nil || unit?.count == 4, (1...255).contains(threshold ?? 1),
             (1...100).contains(torque ?? 1),
             (200...8000).contains(dpi ?? 1000), (dpi ?? 1000) % 50 == 0,
@@ -159,6 +159,8 @@ public struct MouseRecovery: Codable {
             throw MouseError.conflict
         }
         if current != desired {
+            // The last pending write may have succeeded before its acknowledgement was lost.
+            entry.owned = current
             entry.pending = desired
             if let i { changes[i] = entry } else { changes.append(entry) }
             try save(self)

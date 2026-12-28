@@ -78,6 +78,10 @@ Custom Curve supplies one parametric curve. The gain starts at one and increases
 
 ## Handoff and recovery
 
+Stopping control keeps pending restoration active across reconnects. If the original mouse is permanently unavailable, stop control and use **Device → Discard Pending Restore**. This clears the local recovery record after confirmation. It cannot restore the lost device or undo changes on it. Button assignments remain available for another mouse.
+
+A shared receiver suspends pointer tuning. A rejected DPI request falls back to the original sensor setting. Both show a warning while buttons and scrolling remain available, provided restoration succeeds. Transient receiver errors still trigger reconnection.
+
 1. Preview rules while SteerMouse runs. Check nonexclusive device access, Accessibility for key posting and Input Monitoring if required by macOS. Run a read-only probe first. Show the failing step and a retry. Never terminate another utility.
 2. Ask the user to disable SteerMouse control for this mouse. Recheck the manager, reporting flags and other owners. The earlier probe saw shift already diverted. Never adopt that state as the clean baseline. Refuse conflicting writes and leave editing available.
 3. Snapshot clean device state and atomically journal intended changes before writing. Apply only changed controls, verify each readback, then mark active. On failure undo completed changes in reverse. For app-specific native routes change diversion only after release, fence late reports and fall back to native on transition failure.

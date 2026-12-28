@@ -3716,6 +3716,18 @@ final class CapeshiftTests: XCTestCase {
             }
         }
 
+        let emptySlot: [UInt8] = [0x10, 0xff, 0x8f, 0x83, 0xb5, 8, 0]
+        try BoltReceiver.checkSlot(emptySlot, number: 1, mouse: 2)
+        var busySlot = emptySlot
+        busySlot[5] = 7
+        XCTAssertThrowsError(try BoltReceiver.checkSlot(busySlot, number: 1, mouse: 2)) {
+            XCTAssertEqual($0 as? MouseError, .busy)
+        }
+        let paired: [UInt8] = [0x11, 0xff, 0x83, 0xb5, 0x51, 2, 0x42, 0xb0] + Array(repeating: 0, count: 12)
+        XCTAssertThrowsError(try BoltReceiver.checkSlot(paired, number: 1, mouse: 2)) {
+            XCTAssertEqual($0 as? MouseError, .sharedPointer)
+        }
+
         var edges = MouseEdges()
         let report: [UInt8] = [1, 160, 0, 195, 0, 0, 0, 0]
         XCTAssertEqual(edges.presses(report), [.gesture, .panel])
@@ -3791,8 +3803,10 @@ final class CapeshiftTests: XCTestCase {
         final class Device: MouseHardware {
             var dpi = 1000
             var loseReply = false
+            var unplugged = false
             func value(_ field: MouseField) -> Int { dpi }
             func apply(_ field: MouseField, _ value: Int) throws {
+                if unplugged { throw MouseError.disconnected }
                 dpi = value
                 if loseReply { throw MouseError.timeout }
             }
@@ -3813,6 +3827,16 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertThrowsError(try restarted.restore(on: device) { disk = $0 })
         XCTAssertEqual(device.dpi, 1600)
         device.dpi = 1400
+        device.unplugged = true
+        XCTAssertThrowsError(try restarted.restore(on: device) { disk = $0 })
+        device.unplugged = false
+        restarted = disk
+        let mouse = try MouseController(
+            MousePreferences(), recovery: MouseRecovery(), monitor: KeyMonitor(), save: { _ in },
+            journal: { _ in }, recording: { false }, command: { _ in })
+        mouse.receive(.finished(disk, MouseError.disconnected))
+        mouse.setEnabled(false)
+        XCTAssertTrue(mouse.retry)
         try restarted.restore(on: device) { disk = $0 }
         XCTAssertEqual(device.dpi, 1000)
         XCTAssertFalse(disk.needed)
@@ -4089,6 +4113,8 @@ final class CapeshiftTests: XCTestCase {
             throw Failure.invalid
         })
         try Data(#"{"files":{}}"#.utf8).write(to: root.appending(path: "B/sync-transaction.json"))
+        XCTAssertThrowsError(try store.save("during", as: "search"))
+        try store.save(MouseRecovery(), as: "mouse-recovery")
         try store.recoverSync()
         XCTAssertEqual(try store.load("search", default: "none"), "none")
         XCTAssertEqual(try store.load("snippets", default: ""), "before")

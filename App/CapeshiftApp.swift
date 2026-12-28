@@ -360,10 +360,20 @@ struct CapeshiftApp: App {
         remapper.onFailure = { [weak self] message in self?.desktop.notice(message, error: true) }
         remapper.restore()
         do {
+            let recovery = try store.load("mouse-recovery", default: MouseRecovery())
+            // Restore hardware independently of a damaged profile. Never save the fallback over it.
+            let profile = Result {
+                let saved = try store.load("mouse", default: MousePreferences())
+                guard saved.valid else { throw Failure.message("Invalid mouse.json. Restore the file and reopen Capeshift.") }
+                return saved
+            }
+            if case .failure(let error) = profile { issues.append(error.localizedDescription) }
             mouse = try MouseController(
-                store.load("mouse", default: MousePreferences()),
-                recovery: store.load("mouse-recovery", default: MouseRecovery()), monitor: monitor,
-                save: { [store] in try store.save($0, as: "mouse") },
+                (try? profile.get()) ?? MousePreferences(), recovery: recovery, monitor: monitor,
+                save: { [store] value in
+                    _ = try profile.get()
+                    try store.save(value, as: "mouse")
+                },
                 journal: { [store] in try store.save($0, as: "mouse-recovery") },
                 recording: { [weak self] in self?.keys.recording != nil || self?.remapper.recording == true },
                 command: { [weak self] id in

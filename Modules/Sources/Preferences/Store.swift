@@ -32,7 +32,8 @@ public struct Store {
     }
 
     public func save<T: Codable>(_ value: T, as name: String) throws {
-        guard committing || !FileManager.default.fileExists(atPath: journalURL.path) else {
+        // Hardware restoration must stay durable even while a separate sync transaction is open.
+        guard name == "mouse-recovery" || committing || !FileManager.default.fileExists(atPath: journalURL.path) else {
             throw Failure.message("Restart Capeshift to recover the interrupted settings change.")
         }
         // A fallback after a failed load must never replace unreadable or newer settings.

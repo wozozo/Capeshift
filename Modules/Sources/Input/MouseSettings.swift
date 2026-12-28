@@ -13,6 +13,7 @@ import SwiftUI
     @State private var preview = false
     @State private var importPointer = true
     @State private var reset = false
+    @State private var discardRecovery = false
     @State private var skipped = Set<MouseButton>()
 
     public init(_ mouse: MouseController, keys: HotKeys, remapper: Remapper, setup: MousePreferences?) {
@@ -23,12 +24,12 @@ import SwiftUI
     }
 
     private var p: MousePreferences { mouse.preferences }
-    private var status: String {
-        if mouse.busy { return "Checking device…" }
-        if mouse.recovery.needed && !mouse.active { return "Restore pending" }
-        if mouse.active { return "Active" }
-        if mouse.state != nil { return "Connected · Off" }
-        return mouse.enabled ? "Paused" : "Off"
+    private var status: (text: String, icon: String, color: Color) {
+        if mouse.busy { return ("Checking device…", "clock", .secondary) }
+        if mouse.active { return ("Active", "checkmark.circle.fill", .green) }
+        if mouse.recovery.needed { return ("Restore pending", "exclamationmark.triangle.fill", .orange) }
+        if mouse.enabled { return ("Paused", "pause.circle.fill", .orange) }
+        return (mouse.state == nil ? "Off" : "Connected · Off", "power", .secondary)
     }
 
     public var body: some View {
@@ -37,7 +38,16 @@ import SwiftUI
                 Image(systemName: "computermouse").font(.title)
                 VStack(alignment: .leading) {
                     Text("MX Master 4").bold()
-                    Text("Logi Bolt USB · " + status).foregroundStyle(.secondary).font(.callout)
+                    HStack(spacing: 8) {
+                        Text("Logi Bolt USB").foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            Image(systemName: status.icon).accessibilityHidden(true)
+                            Text(status.text).fontWeight(.semibold)
+                        }
+                        .foregroundStyle(status.color)
+                    }
+                    .font(.callout)
+                    .accessibilityElement(children: .combine)
                 }
                 Spacer()
                 if mouse.enabled {
@@ -58,6 +68,9 @@ import SwiftUI
                 Text(
                     "Quit SteerMouse Manager in Activity Monitor and close other mouse utilities before enabling control. You can edit assignments now."
                 ).foregroundStyle(.secondary)
+            }
+            if let warning = mouse.state?.warning, !warning.isEmpty {
+                Text(warning).foregroundStyle(.secondary)
             }
             Picker("Section", selection: $tab) {
                 ForEach(["Buttons", "Wheel", "Pointer", "Device"], id: \.self) { Text($0) }
@@ -482,6 +495,17 @@ import SwiftUI
                 "Select Identify Button in Buttons to check input. Stop control here before switching back to SteerMouse."
             )
             if mouse.active { Button("Restore and Stop") { mouse.setEnabled(false) } }
+            if !mouse.enabled && mouse.recovery.needed {
+                Button("Discard Pending Restore…", role: .destructive) { discardRecovery = true }
+                    .disabled(mouse.busy)
+                    .confirmationDialog("Discard the original mouse settings?", isPresented: $discardRecovery) {
+                        Button("Discard Pending Restore", role: .destructive) { mouse.discardRecovery() }
+                    } message: {
+                        Text(
+                            "Only discard if the original mouse is permanently unavailable. Capeshift will no longer be able to restore its hardware settings. Button assignments are kept."
+                        )
+                    }
+            }
         }
     }
 }

@@ -26,7 +26,7 @@ import CommandAPI
     private var quitting: (() -> Void)?
     private var toggles = 0
     private var comparing = false
-    private var retry = false
+    private(set) var retry = false
     public var enabled: Bool { preferences.enabled }
     var active: Bool { state?.active == true && !busy }
     var conflict: Bool {
@@ -212,10 +212,22 @@ import CommandAPI
     private func stop() {
         identifyTimer?.invalidate()
         identifying = false
-        retry = false
+        retry = !enabled && recovery.needed
         state = nil
         busy = session != nil
         session?.stop()
+    }
+
+    func discardRecovery() {
+        guard !enabled, session == nil, recovery.needed else { return }
+        do {
+            try journal(MouseRecovery())
+            recovery = MouseRecovery()
+            retry = false
+            error = nil
+            state = nil
+            start()
+        } catch { self.error = error.localizedDescription }
     }
 
     func comparePointer(_ held: Bool) {
@@ -246,7 +258,7 @@ import CommandAPI
             && config.settings == preferences
     }
 
-    private func receive(_ event: MouseSession.Event) {
+    func receive(_ event: MouseSession.Event) {
         switch event {
         case .state(let state):
             guard session?.stopping == false else { return }
@@ -261,7 +273,9 @@ import CommandAPI
             identifyTimer?.invalidate()
             identifying = false
             if cancelled || reason != nil { state = nil }
-            if let reason, !cancelled || recovery.needed {
+            if cancelled && recovery.needed && reason is CancellationError {
+                retry = true
+            } else if let reason, !cancelled || recovery.needed {
                 error = reason.localizedDescription
                 retry = (reason as? MouseError)?.retryable == true
             }

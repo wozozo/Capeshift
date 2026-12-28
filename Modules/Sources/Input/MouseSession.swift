@@ -7,6 +7,7 @@ struct MouseState {
     var torque: Int
     var dpi: Int
     var active: Bool
+    var warning: String
 }
 
 struct MouseConfiguration: Equatable {
@@ -111,6 +112,10 @@ final class MouseSession: Thread {
     private var vertical = ScrollAxis(.vertical)
     private var horizontal = ScrollAxis(.thumb)
     private var applied: MouseConfiguration?
+    private var buttonsDeferred = false
+    private var pointerWarning: String?
+    private var dpiWarning: String?
+    private var lastMode: Int?
     private var lastReport = 0.0
     private var multiplier = 1.0
     private var thumbScale = 1.0
@@ -138,7 +143,7 @@ final class MouseSession: Thread {
             let receiver = try BoltReceiver()
             let initial = lock.withLock { next }
             let bound = initial.settings.enabled ? initial.settings.unit : nil
-            try receiver.discover(bound: recovery.needed ? recovery.unit : bound)
+            try receiver.discover(bound: recovery.needed ? recovery.unit : bound) { self.stopping }
             guard !stopping else { throw CancellationError() }
             if recovery.changes.contains(where: { $0.field.isPointer }) {
                 recovery.bindPointer(try receiver.openPointer().id)
@@ -162,11 +167,13 @@ final class MouseSession: Thread {
 
     private func publish(_ device: BoltReceiver, active: Bool) throws {
         let status = try device.read(0x2111, 1)
+        lastMode = Int(status[0])
         output(
             .state(
                 try MouseState(
                     unit: device.unit, mode: Int(status[0]), threshold: Int(status[1]),
-                    torque: Int(status[2]), dpi: device.value(.dpi), active: active)))
+                    torque: Int(status[2]), dpi: device.value(.dpi), active: active,
+                    warning: [pointerWarning, dpiWarning].compactMap { $0 }.joined(separator: " "))))
     }
 
     private func run(_ device: BoltReceiver) throws {
@@ -206,12 +213,17 @@ final class MouseSession: Thread {
         while !stopping {
             guard !device.linkChanged else { throw MouseError.disconnected }
             let config = lock.withLock { next }
-            if config != applied && edges.held.isEmpty {
+            // Only diversion changes wait for button release. Scrolling follows the focused app.
+            if config != applied || (buttonsDeferred && edges.held.isEmpty) {
                 let changed = config.settings != applied?.settings || config.comparePointer != applied?.comparePointer
                 try configure(device, config)
+                if config.pid != applied?.pid || config.settings.vertical != applied?.settings.vertical {
+                    vertical = ScrollAxis(.vertical)
+                }
+                if config.pid != applied?.pid || config.settings.horizontal != applied?.settings.horizontal {
+                    horizontal = ScrollAxis(.thumb)
+                }
                 applied = config
-                vertical = ScrollAxis(.vertical)
-                horizontal = ScrollAxis(.thumb)
                 if changed { try publish(device, active: true) }
             }
             var toggles = config.toggles - handled
@@ -228,30 +240,42 @@ final class MouseSession: Thread {
                 toggles -= 1
             }
             if now >= check && (now - lastReport > 0.3 || now - check > 10) {
-                if config.settings.pointer != nil { try device.verifyPointerOwner() } else { try device.verify() }
+                var refresh = false
+                if config.settings.pointer != nil && !config.comparePointer && pointerWarning == nil {
+                    do { try device.verifyPointerOwner() } catch MouseError.sharedPointer {
+                        try releasePointer(device)
+                        pointerWarning = MouseError.sharedPointer.localizedDescription
+                        refresh = true
+                    }
+                } else {
+                    try device.verify()
+                }
+                if try device.value(.mode) != lastMode || refresh { try publish(device, active: true) }
                 if recovery.needed {
                     let entry = recovery.changes[fieldIndex % recovery.changes.count]
                     fieldIndex += 1
-                    if try device.value(entry.field) != entry.owned {
-                        // The native top button can return the wheel to its original mode.
-                        guard entry.field == .mode else { throw MouseError.conflict }
-                        try publish(device, active: true)
+                    if entry.field != .mode, try device.value(entry.field) != entry.owned {
+                        throw MouseError.conflict
                     }
                 }
                 check = now + 5
             }
             let time = now
             if time >= frame {
-                if config.pid == applied?.pid {
-                    let y = vertical.take(smooth: config.settings.vertical.smooth)
-                    let x = horizontal.take(smooth: config.settings.horizontal.smooth)
-                    if x != 0 || y != 0 { output(.scroll(y, x, config)) }
-                }
+                let y = vertical.take(smooth: config.settings.vertical.smooth)
+                let x = horizontal.take(smooth: config.settings.horizontal.smooth)
+                if x != 0 || y != 0 { output(.scroll(y, x, config)) }
                 frame += interval
                 if frame <= time { frame = time + interval }
             }
             let wait = frame - now
             if wait > 0 { CFRunLoopRunInMode(.defaultMode, wait, true) }
+        }
+    }
+
+    private func releasePointer(_ device: BoltReceiver) throws {
+        for field in [MouseField.acceleration, .curve, .resolution, .linear] {
+            try recovery.set(field, nil, on: device, save: save)
         }
     }
 
@@ -263,8 +287,11 @@ final class MouseSession: Thread {
                 try recovery.set(field, target, on: device, save: save)
             }
         }
-        for button in MouseButton.allCases {
-            try set(.button(button), config.identify || p.action(button, config.app) != .native ? 1 : nil)
+        buttonsDeferred = !edges.held.isEmpty
+        if !buttonsDeferred {
+            for button in MouseButton.allCases {
+                try set(.button(button), config.identify || p.action(button, config.app) != .native ? 1 : nil)
+            }
         }
         if p != applied?.settings {
             try set(.vertical, p.vertical.enabled ? 1 : nil)
@@ -273,9 +300,15 @@ final class MouseSession: Thread {
             try set(.torque, p.torque)
         }
         if p.pointer != applied?.settings.pointer || config.comparePointer != applied?.comparePointer {
-            let tuning = config.comparePointer ? nil : p.pointer
+            pointerWarning = nil
+            var tuning = config.comparePointer ? nil : p.pointer
+            if tuning != nil {
+                do { try device.verifyPointerOwner() } catch MouseError.sharedPointer {
+                    tuning = nil
+                    pointerWarning = MouseError.sharedPointer.localizedDescription
+                }
+            }
             if let tuning {
-                try device.verifyPointerOwner()
                 let service = try device.openPointer()
                 recovery.bindPointer(service.id)
                 if recovery.changes.allSatisfy({ $0.field != .curve }), try service.value(.curve) != -1 {
@@ -286,11 +319,16 @@ final class MouseSession: Thread {
                 try set(.curve, tuning.curve)
                 try set(.acceleration, tuning.index)
             } else {
-                for field in [MouseField.acceleration, .curve, .resolution, .linear] { try set(field, nil) }
+                try releasePointer(device)
             }
         }
         if p.dpi != applied?.settings.dpi || config.comparePointer != applied?.comparePointer {
-            try set(.dpi, config.comparePointer ? nil : p.dpi)
+            let target = config.comparePointer ? nil : p.dpi
+            dpiWarning = nil
+            do { try set(.dpi, target) } catch MouseError.invalid where target != nil {
+                try recovery.set(.dpi, nil, on: device, save: save)
+                dpiWarning = "The mouse rejected the requested DPI. Using the original sensor setting."
+            }
         }
     }
 

@@ -164,14 +164,25 @@ final class BoltReceiver {
         try verify()
         for i: UInt8 in 1...6 {
             let reply = try exchange(0xff, 0x83, 0xb5, [0x50 + i])
-            if reply[2] == 0x83 && reply[4] != 0x50 + i { throw MouseError.disconnected }
-            if i == slot {
-                guard reply.count == 20, reply[2] == 0x83, reply[5] & 15 == 2, reply.word(6) == 0x42b0
-                else { throw MouseError.disconnected }
-            } else if reply[2] != 0x8f || reply[5] != 8 {
-                throw MouseError.sharedPointer
+            try Self.checkSlot(reply, number: i, mouse: slot)
+        }
+    }
+
+    static func checkSlot(_ reply: [UInt8], number: UInt8, mouse: UInt8) throws {
+        guard reply.count >= 7 else { throw MouseError.invalid }
+        if reply[2] == 0x8f {
+            switch reply[5] {
+            case 7: throw MouseError.busy
+            case 8 where number != mouse: return
+            case 8, 9: throw MouseError.disconnected
+            default: throw MouseError.invalid
             }
         }
+        guard reply.count == 20, reply[2] == 0x83, reply[3] == 0xb5, reply[4] == 0x50 + number else {
+            throw MouseError.disconnected
+        }
+        guard number == mouse else { throw MouseError.sharedPointer }
+        guard reply[5] & 15 == 2, reply.word(6) == 0x42b0 else { throw MouseError.disconnected }
     }
 
     private func index(_ id: Int) throws -> UInt8 {
@@ -192,16 +203,20 @@ final class BoltReceiver {
         return Array(info[1...4])
     }
 
-    func discover(bound: [UInt8]?) throws {
+    func discover(bound: [UInt8]?, stopping: () -> Bool) throws {
         var matches = [(UInt8, [UInt8])]()
         for i: UInt8 in 1...6 {
+            guard !stopping() else { throw CancellationError() }
             slot = i
             if let id = try? identity(), bound == nil || bound == id { matches.append((i, id)) }
         }
         guard let match = matches.first else { throw MouseError.unavailable }
         guard matches.count == 1 else { throw MouseError.ambiguous }
         (slot, unit) = match
-        for id in [0x1b04, 0x2111, 0x2121, 0x2150, 0x2201] { features[id] = try index(id) }
+        for id in [0x1b04, 0x2111, 0x2121, 0x2150, 0x2201] {
+            guard !stopping() else { throw CancellationError() }
+            features[id] = try index(id)
+        }
         try verify()
     }
 
