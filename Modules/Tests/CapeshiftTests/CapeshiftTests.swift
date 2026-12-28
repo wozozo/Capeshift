@@ -39,6 +39,16 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(
             pixelRect(rect, size: CGSize(width: 800, height: 600), width: 1600, height: 1200),
             CGRect(x: 15, y: 26, width: 300, height: 180))
+        // 操作バーは範囲の下、入らなければ上、どちらも無理なら範囲内の下端。左右は画面に収める
+        let screen = CGRect(x: -1000, y: 0, width: 1000, height: 800)
+        let bar = CGSize(width: 300, height: 40)
+        XCTAssertEqual(
+            barFrame(bar, around: CGRect(x: -800, y: 200, width: 400, height: 400), in: screen),
+            CGRect(x: -750, y: 150, width: 300, height: 40))
+        XCTAssertEqual(
+            barFrame(bar, around: CGRect(x: -1000, y: 20, width: 100, height: 400), in: screen),
+            CGRect(x: -1000, y: 430, width: 300, height: 40))
+        XCTAssertEqual(barFrame(bar, around: screen, in: screen), CGRect(x: -650, y: 10, width: 300, height: 40))
     }
 
     func testWindowPlacement() {

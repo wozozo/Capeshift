@@ -11,7 +11,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 ## Features
 
 - **Search and launch**: find apps and commands, search the web, calculate, convert units and currencies, open saved links (Quicklinks), and run shortcuts from the Shortcuts app
-- **Capture**: capture an area, copy text from the screen, and annotate with arrows, text, mosaic, or blackout
+- **Capture**: capture an area, join a scrolling area into one tall image, copy text from the screen, and annotate with arrows, text, mosaic, or blackout
 - **Windows**: halves, quarters, thirds, two thirds, maximize, and moving between displays
 - **Typing**: key remapping, snippets with automatic expansion, and clipboard history
 - **Translation and summaries**: translate or summarize the text you selected in any app, then copy the result or put it in place of the original (needs an OpenCode Go API key)
@@ -46,6 +46,7 @@ The palette opens when you start the app. After that, press **⌥ Space** or use
 | Type | Result |
 |---|---|
 | `ss` | Capture an area |
+| `scroll` | Capture an area while you scroll through it |
 | `ocr` | Copy text from the screen |
 | `left` | Move the window to the left half |
 | `12*(3+4)`, `72f to c`, `100 usd to jpy` | Calculate or convert; Return copies the result |

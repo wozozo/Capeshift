@@ -9,22 +9,88 @@ import ScreenCaptureKit
     public init() {}
 
     public var action: Action {
-        Action(
+        action(
             Descriptor(
                 "capture.region", "Select Area", "viewfinder", output: .image,
                 visible: false, needsScreen: true)
-        ) { value, context in
-            do { return try await self.select(context.display) } catch let error as SCStreamError
-                where error.code == .userDeclined
-            { throw Failure.permission }
+        ) { area in
+            Frame(try copied(area.snapshot, area.pixels), scale: area.screen.backingScaleFactor)
         }
     }
 
-    private func select(_ id: UInt32) async throws -> Value {
+    /// Waits until the user has scrolled through the area and returns everything it showed.
+    public var scrollAction: Action {
+        action(
+            Descriptor(
+                "capture.scroll", "Select Scrolling Area", "arrow.up.and.down.square", output: .image,
+                visible: false, needsScreen: true),
+            capture: scroll)
+    }
+
+    private struct Area {
+        let filter: SCContentFilter
+        let screen: NSScreen
+        /// The display before the selection.
+        let snapshot: CGImage
+        /// The selected part of the display, from its top left corner.
+        let pixels: CGRect
+    }
+
+    private func action(
+        _ info: Descriptor, capture: @escaping @MainActor (Area) async throws -> Frame
+    ) -> Action {
+        Action(info) { _, context in
+            do { return .image(try await self.exclusively { try await capture(self.select(context.display)) }) }
+            catch let error as SCStreamError where error.code == .userDeclined { throw Failure.permission }
+        }
+    }
+
+    private func exclusively(_ work: () async throws -> Frame) async throws -> Frame {
         guard !busy else { throw Failure.busy }
         busy = true
+        defer { busy = false }
+        return try await work()
+    }
+
+    private func scroll(_ area: Area) async throws -> Frame {
+        let scale = area.screen.backingScaleFactor
+        let config = SCStreamConfiguration()
+        config.sourceRect = area.pixels.applying(.init(scaleX: 1 / scale, y: 1 / scale))
+        config.width = Int(area.pixels.width)
+        config.height = Int(area.pixels.height)
+        config.showsCursor = false
+        var stitcher = Stitcher(ignoring: Int(20 * scale))
+        let panels = ScrollPanels()
+        defer { panels.close() }
+        let screen = area.screen.frame
+        let shown = config.sourceRect
+        panels.show(
+            around: CGRect(
+                x: screen.minX + shown.minX, y: screen.maxY - shown.maxY, width: shown.width, height: shown.height),
+            in: screen)
+        while true {
+            // Read first, so that what shows when the user finishes is captured too.
+            let outcome = panels.outcome
+            if outcome == .cancelled { throw CancellationError() }
+            let image = try await SCScreenshotManager.captureImage(contentFilter: area.filter, configuration: config)
+            let current = stitcher
+            let step: Stitcher.Step
+            (stitcher, step) = try await Task.detached(priority: .userInitiated) {
+                var next = current
+                let step = try next.add(image)
+                return (next, step)
+            }.value
+            panels.update(width: image.width, height: stitcher.height, step: step)
+            if outcome == .done { break }
+            repeat { try await Task.sleep(for: .milliseconds(100)) } while step == .full && panels.outcome == nil
+        }
+        panels.close()
+        let finished = stitcher
+        return Frame(try await Task.detached { try finished.image() }.value, scale: scale)
+    }
+
+    private func select(_ id: UInt32) async throws -> Area {
         defer {
-            busy = false
             picker?.orderOut(nil)
             picker = nil
         }
@@ -65,7 +131,7 @@ import ScreenCaptureKit
             Task { @MainActor in panel.end(.failure(CancellationError())) }
         }
         let pixels = pixelRect(rect, size: screen.frame.size, width: image.width, height: image.height)
-        return .image(Frame(try copied(image, pixels), scale: scale))
+        return Area(filter: filter, screen: screen, snapshot: image, pixels: pixels)
     }
 }
 
