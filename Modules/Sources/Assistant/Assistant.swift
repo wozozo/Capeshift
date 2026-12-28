@@ -50,6 +50,10 @@ public struct AssistantAnswer: Equatable, Sendable {
 @MainActor public final class Assistant: ObservableObject {
     /// Called with all the text so far, each time more of it arrives.
     public typealias Partial = @MainActor (String) -> Void
+    /// Shows a question to the user and waits. Nil if the user closed it.
+    typealias Ask = @MainActor (ChatQuestion) async throws -> String?
+    /// Called with all the text and the steps so far, each time more arrives.
+    typealias Progress = @MainActor (_ answer: String, _ steps: [ChatStep]) -> Void
     /// The lines of the response and its HTTP status.
     typealias Send = (URLRequest) async throws -> (AsyncThrowingStream<String, Error>, Int)
 
@@ -216,28 +220,75 @@ public struct AssistantAnswer: Equatable, Sendable {
     /// Throws if the question can’t be sent, so that the user can change it first.
     func checkReply(to asking: ChatTurn, after turns: [ChatTurn]) throws {
         _ = try savedKey()
-        _ = try messages(asking, after: turns)
+        let tools = tools(for: asking)
+        try checkLength(messages(asking, after: turns, tools: tools), tools: tools, model: asking.model)
     }
 
-    /// Answers the last question of a chat, given the turns before it.
+    /// What the model may do while it answers. Models that aren’t known to accept tools get none.
+    func tools(for asking: ChatTurn) -> [ChatTool] {
+        guard catalog?.first(where: { $0.id == asking.model.id })?.tools == true else { return [] }
+        return preferences.searches && asking.options?.search != false ? [.search, .question] : [.question]
+    }
+
+    /// Answers the last question of a chat, given the turns before it. Runs the tools that the model calls meanwhile.
     func reply(
-        to asking: ChatTurn, after turns: [ChatTurn], session: UUID, partial: Partial = { _ in }
+        to asking: ChatTurn, after turns: [ChatTurn], session: UUID, ask: @escaping Ask = { _ in nil },
+        progress: @escaping Progress = { _, _ in }
     ) async throws -> String {
+        // Models may stop calling tools when told to, so the last requests only give them the chance.
+        let maxRequests = 20, maxRuns = 15
         // The model may have changed since the user set it, and one that doesn’t accept it could refuse the question.
         let accepts = catalog?.first { $0.id == asking.model.id }?.temperature == true
-        return try await complete(
-            messages(asking, after: turns), session: session, model: asking.model,
-            temperature: accepts ? asking.options?.temperature : nil, partial: partial)
+        let tools = tools(for: asking)
+        var messages = messages(asking, after: turns, tools: tools)
+        /// What the model wrote before it called tools.
+        var text = ""
+        let run = ChatToolRun(tools, search: search, ask: ask) { progress(text, $0) }
+        for request in 1...maxRequests {
+            try checkLength(messages, tools: tools, model: asking.model)
+            let reply = try await receive(
+                messages, session: session, model: asking.model, temperature: accepts ? asking.options?.temperature : nil,
+                tools: tools
+            ) { progress(joined(text, $0), run.steps) }
+            let calls = try reply.calls()
+            guard !calls.isEmpty else {
+                text = joined(text, try reply.finished(allowingEmpty: !text.isEmpty))
+                progress(text, run.steps)
+                return text
+            }
+            text = joined(text, reply.text)
+            messages.append(
+                .init(
+                    role: "assistant", content: reply.text, toolCalls: calls,
+                    reasoningContent: reply.reasoning.isEmpty ? nil : reply.reasoning))
+            for call in calls {
+                let room = limit(of: asking.model) - length(messages, tools: tools)
+                let result = request <= maxRuns
+                    ? try await run.result(of: call, room: room) : "Tool limit reached. Answer with what you have."
+                messages.append(.init(role: "tool", content: result, toolCallId: call.id))
+            }
+        }
+        throw Failure.message("The answer needed too many steps.")
     }
 
-    private func messages(_ asking: ChatTurn, after turns: [ChatTurn]) throws -> [ModelRequest.Message] {
-        let messages = chatMessages(turns, asking: asking, languages: Locale.preferredLanguages)
+    private func messages(_ asking: ChatTurn, after turns: [ChatTurn], tools: [ChatTool]) -> [ModelRequest.Message] {
+        chatMessages(turns, asking: asking, languages: Locale.preferredLanguages, tools: tools)
+    }
+
+    private func checkLength(_ messages: [ModelRequest.Message], tools: [ChatTool], model: ModelChoice) throws {
         // Leaving out old messages would change the answers without a word.
-        guard messages.reduce(0, { $0 + $1.content.count }) <= limit(of: asking.model) else {
-            throw Failure.message(
-                "This chat is too long for \(asking.model.name). Start a new chat or choose another model.")
+        guard length(messages, tools: tools) <= limit(of: model) else {
+            throw Failure.message("This chat is too long for \(model.name). Start a new chat or choose another model.")
         }
-        return messages
+    }
+
+    /// How many characters the model gets.
+    private func length(_ messages: [ModelRequest.Message], tools: [ChatTool]) -> Int {
+        let definitions = tools.reduce(0) { $0 + ((try? JSONEncoder().encode($1.definition).count) ?? 0) }
+        return messages.reduce(definitions) { sum, message in
+            sum + message.content.count + (message.reasoningContent?.count ?? 0)
+                + (message.toolCalls ?? []).reduce(0) { $0 + $1.name.count + $1.arguments.count }
+        }
     }
 
     private func savedKey() throws -> String {
@@ -311,10 +362,19 @@ public struct AssistantAnswer: Equatable, Sendable {
         _ messages: [ModelRequest.Message], session: UUID, model: ModelChoice, temperature: Double? = nil,
         partial: Partial
     ) async throws -> String {
+        try await receive(messages, session: session, model: model, temperature: temperature, tools: [], partial: partial)
+            .finished()
+    }
+
+    /// Sends one request and reads its response to the end.
+    private func receive(
+        _ messages: [ModelRequest.Message], session: UUID, model: ModelChoice, temperature: Double?, tools: [ChatTool],
+        partial: Partial
+    ) async throws -> ModelReply {
         let key = try savedKey()
         do {
             let (lines, status) = try await send(
-                ModelRequest.make(messages, session: session, key: key, model: model, temperature: temperature))
+                ModelRequest.make(messages, session: session, key: key, model: model, temperature: temperature, tools: tools))
             guard status == 200 else {
                 throw ModelRequest.failure(try await Self.body(lines), status: status)
             }
@@ -322,7 +382,7 @@ public struct AssistantAnswer: Equatable, Sendable {
             for try await line in lines where try reply.add(line) { partial(reply.text) }
             // A cancelled stream ends without an error.
             try Task.checkCancellation()
-            return try reply.finished()
+            return reply
         } catch let error as URLError {
             switch error.code {
             case .cancelled: throw CancellationError()
@@ -344,4 +404,10 @@ private struct Job {
     let command: String
     let request: String
     let model: ModelChoice
+}
+
+/// Puts an empty line between two parts of an answer.
+private func joined(_ first: String, _ second: String) -> String {
+    [first, second].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        .joined(separator: "\n\n")
 }

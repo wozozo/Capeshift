@@ -191,9 +191,12 @@ import Foundation
             let result: Result<String, Error>
             do {
                 result = .success(
-                    try await assistant.reply(to: turn, after: earlier, session: id) { [weak self] text in
-                        self?.update(turn.id, in: id) { $0.answer = text }
-                    })
+                    try await assistant.reply(to: turn, after: earlier, session: id, progress: { [weak self] text, steps in
+                        self?.update(turn.id, in: id) {
+                            $0.answer = text
+                            $0.steps = steps.isEmpty ? nil : steps
+                        }
+                    }))
             } catch { result = .failure(error) }
             finish(turn.id, in: id, result)
         }

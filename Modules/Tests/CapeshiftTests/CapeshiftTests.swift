@@ -2522,6 +2522,189 @@ final class CapeshiftTests: XCTestCase {
             recalled[1].content,
             "質問\n\nWhile answering, you asked the user:\n- Who? The user answered: A\n- Why? The user didn’t answer.")
 
+        // ツールを使いながら回答する
+        var script = [String](), requests = [[String: Any]](), searchCount = 0, searchStatus = 200
+        let page = #"{"results":[{"url":"https://a.example","title":"A","content":"\#(String(repeating: "長", count: 5000))"}]}"#
+        func makeTools(_ capabilities: String = #"{"tools":{"supported":true}}"#, limit: Int = 1_000_000) -> Assistant {
+            script = []
+            requests = []
+            searchCount = 0
+            return Assistant(
+                AssistantPreferences(), issue: nil, key: APIKey(read: { "k" }, write: { _ in }),
+                send: { request in
+                    if request.url?.path.hasSuffix("/models") == true {
+                        return (lines(#"{"data":[{"id":"small","name":"Small","type":"chat","limit":{"context":\#(limit)},"capabilities":\#(capabilities)}]}"#), 200)
+                    }
+                    if request.url?.path.hasSuffix("/websearch") == true {
+                        searchCount += 1
+                        return (lines(page), searchStatus)
+                    }
+                    requests.append(try json(request))
+                    // 台本の最後は繰り返す
+                    return (lines(script.count > 1 ? script.removeFirst() : script[0]), 200)
+                }, save: { _ in })
+        }
+        func allowSearch(_ assistant: Assistant, _ on: Bool = true) throws {
+            var preferences = assistant.preferences
+            preferences.searches = on
+            try assistant.update(preferences)
+        }
+        func call(_ index: Int, _ name: String, _ arguments: String) throws -> String {
+            let text = String(decoding: try JSONEncoder().encode(arguments), as: UTF8.self)
+            return #"{"index":\#(index),"id":"c\#(index)","function":{"name":"\#(name)","arguments":\#(text)}}"#
+        }
+        let toSearch = try call(0, "web_search", #"{"query":"x"}"#)
+        let toAsk = try call(1, "ask_user_question", #"{"question":"Who?","options":["A","B"]}"#)
+        let end = #""tool_calls""#, answered = delta("結果", #""stop""#)
+        /// 最後に送ったツールの結果
+        func results() throws -> [String] {
+            try XCTUnwrap(requests.last?["messages"] as? [[String: Any]]).filter { $0["role"] as? String == "tool" }
+                .compactMap { $0["content"] as? String }
+        }
+
+        // 渡すツールは、モデル、設定、会話の設定で決まる
+        var unlisted = turn("質問")
+        for (capabilities, on, chat, expected) in [
+            (#"{"tools":{"supported":true}}"#, false, nil, [.question]), (#"{"tools":{"supported":true}}"#, true, nil, [.search, .question]),
+            (#"{"tools":{"supported":true}}"#, true, false, [.question]), (#"{"tools":{"supported":false}}"#, true, nil, []), ("{}", true, true, []),
+        ] as [(String, Bool, Bool?, [ChatTool])] {
+            let tooled = makeTools(capabilities)
+            try allowSearch(tooled, on)
+            unlisted.options = ChatOptions(search: chat)
+            XCTAssertEqual(tooled.tools(for: unlisted), [])  // 一覧を読む前
+            await tooled.refreshModels()
+            XCTAssertEqual(tooled.tools(for: unlisted), expected)
+        }
+        let plain = chatPrompt(languages: ["ja"])
+        XCTAssertEqual(chatPrompt(languages: ["ja"], tools: []), plain)
+        let noon = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 12)))
+        XCTAssertTrue(chatPrompt(languages: ["ja"], tools: [.search], today: noon).contains("2026-12-28"))
+        let asksOnly = chatPrompt(languages: ["ja"], tools: [.question], today: noon)
+        XCTAssertNotEqual(asksOnly, plain)
+        XCTAssertFalse(asksOnly.contains("2026-12-28"))
+
+        var tooled = makeTools()
+        await tooled.refreshModels()
+        try allowSearch(tooled)
+        // 検索と質問を順に実行し、前後の本文をつなぐ
+        script = [delta("調べます ") + calling(toSearch + "," + toAsk, end), answered]
+        var progress = [(text: String, steps: [ChatStep])](), questions = [ChatQuestion]()
+        var reply = try await tooled.reply(
+            to: turn("質問"), after: [], session: session,
+            ask: {
+                questions.append($0)
+                return nil
+            }, progress: { progress.append(($0, $1)) })
+        XCTAssertEqual(reply, "調べます\n\n結果")
+        XCTAssertEqual(progress.last?.text, reply)
+        XCTAssertTrue(progress.contains { $0.steps.first?.isFinished == false && $0.text == "調べます" })
+        let steps = try XCTUnwrap(progress.last?.steps)
+        XCTAssertEqual(steps.map(\.kind), [ChatStep.search, ChatStep.question])
+        XCTAssertEqual(steps[0].sources, [ChatSource(title: "A", url: "https://a.example")])
+        XCTAssertEqual(steps[1].dismissed, true)
+        XCTAssertEqual(questions, [ChatQuestion(id: steps[1].id, text: "Who?", options: ["A", "B"])])
+        let returned = try XCTUnwrap(requests.last?["messages"] as? [[String: Any]])
+        XCTAssertEqual(returned.map { $0["role"] as? String }, ["system", "user", "assistant", "tool", "tool"])
+        XCTAssertEqual(returned[2]["reasoning_content"] as? String, "考")
+        XCTAssertEqual(returned.suffix(2).map { $0["tool_call_id"] as? String }, ["c0", "c1"])
+        XCTAssertTrue(try results()[0].contains("https://a.example"))
+        XCTAssertEqual(try results()[1], "The user dismissed the question.")
+
+        // 読めない引数や知らないツールは実行せず、理由を返して続ける
+        tooled = makeTools()
+        await tooled.refreshModels()
+        script = try [calling(call(0, "ask_user_question", "{") + "," + call(1, "rm", "{}") + "," + call(2, "web_search", #"{"query":"x"}"#), end), answered]
+        progress = []
+        reply = try await tooled.reply(
+            to: turn("質問"), after: [], session: session,
+            ask: { _ in
+                XCTFail("Asked")
+                return nil
+            }, progress: { progress.append(($0, $1)) })
+        XCTAssertEqual(reply, "結果")
+        XCTAssertEqual(progress.last?.steps, [])
+        XCTAssertEqual(try results(), ["The arguments can’t be read.", "There is no such tool.", "There is no such tool."])
+        XCTAssertEqual(searchCount, 0)
+
+        // 検索は、失敗も数えて5回まで。続けても無駄な失敗の後は送らない
+        for (status, sentCount, recorded, problem) in [
+            (200, 5, 5, nil), (503, 5, 5, .unavailable), (404, 1, 6, .off),
+        ] as [(Int, Int, Int, ChatSearch.Problem?)] {
+            tooled = makeTools()
+            await tooled.refreshModels()
+            try allowSearch(tooled)
+            searchStatus = status
+            script = Array(repeating: calling(toSearch, end), count: 6) + [answered]
+            progress = []
+            reply = try await tooled.reply(to: turn("質問"), after: [], session: session, progress: { progress.append(($0, $1)) })
+            XCTAssertEqual(reply, "結果")
+            XCTAssertEqual(searchCount, sentCount)
+            XCTAssertEqual(progress.last?.steps.map(\.problem), Array(repeating: problem?.message, count: recorded))
+            if status != 404 { XCTAssertEqual(try results().last, "Search limit reached. Answer with what you have.") }
+        }
+        searchStatus = 200
+        // 質問を待つ間に設定をオフにしたら、残りを検索しない
+        tooled = makeTools()
+        await tooled.refreshModels()
+        try allowSearch(tooled)
+        script = [calling(toAsk, end), calling(toSearch, end), answered]
+        progress = []
+        _ = try await tooled.reply(
+            to: turn("質問"), after: [], session: session,
+            ask: { _ in
+                try allowSearch(tooled, false)
+                return "C"
+            }, progress: { progress.append(($0, $1)) })
+        XCTAssertEqual(searchCount, 0)
+        XCTAssertEqual(progress.last?.steps.map(\.answer), ["C", nil])
+        XCTAssertEqual(progress.last?.steps.last?.problem, "Web search was turned off.")
+        XCTAssertEqual(try results()[0], "The user answered: C")
+
+        // 質問が続いても、15回で打ち切って回答させる。それでも続くなら20回でやめる
+        for ends in [true, false] {
+            tooled = makeTools()
+            await tooled.refreshModels()
+            script = Array(repeating: calling(toAsk, end), count: 16) + [ends ? answered : calling(toAsk, end)]
+            var asks = 0
+            do {
+                reply = try await tooled.reply(
+                    to: turn("質問"), after: [], session: session,
+                    ask: { _ in
+                        asks += 1
+                        return "A"
+                    })
+                XCTAssertTrue(ends)
+                XCTAssertEqual(reply, "結果")
+                XCTAssertEqual(try results().last, "Tool limit reached. Answer with what you have.")
+            } catch {
+                XCTAssertFalse(ends)
+                XCTAssertEqual(error as? Failure, .message("The answer needed too many steps."))
+                XCTAssertEqual(requests.count, 20)
+            }
+            XCTAssertEqual(asks, 15)
+        }
+
+        // 最後の応答が空でも、前の本文があれば回答とする
+        for (before, expected) in [("本文", "本文"), ("", nil)] as [(String, String?)] {
+            tooled = makeTools()
+            await tooled.refreshModels()
+            script = [delta(before) + calling(toAsk, end), delta("", #""stop""#)]
+            let last = try? await tooled.reply(to: turn("質問"), after: [], session: session)
+            XCTAssertEqual(last, expected)
+        }
+
+        // 検索結果は、会話の残りに収まる長さにする
+        tooled = makeTools(limit: 4000)
+        await tooled.refreshModels()
+        try allowSearch(tooled)
+        script = [calling(toSearch, end), answered]
+        _ = try await tooled.reply(to: turn("質問"), after: [], session: session)
+        let fitted = try XCTUnwrap(results().first)
+        XCTAssertTrue(fitted.contains("長"))
+        let definitions = try JSONSerialization.data(withJSONObject: XCTUnwrap(requests.last?["tools"]))
+        let rest = try XCTUnwrap(requests.last?["messages"] as? [[String: Any]]).compactMap { ($0["content"] as? String)?.count }.reduce(0, +)
+        XCTAssertLessThanOrEqual(rest + definitions.count, 4000)
+
         // 変換を確定する↩では送信しない
         let enter = #selector(NSResponder.insertNewline(_:))
         for (command, shift, composing, expected) in [

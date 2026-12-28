@@ -105,8 +105,14 @@ struct ChatTurn: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// The whole chat as the model sees it. It leaves out turns without a complete answer.
-func chatMessages(_ turns: [ChatTurn], asking: ChatTurn, languages: [String]) -> [ModelRequest.Message] {
-    [.init(role: "system", content: chatPrompt(languages: languages, instructions: asking.options?.instructions))]
+func chatMessages(
+    _ turns: [ChatTurn], asking: ChatTurn, languages: [String], tools: [ChatTool] = []
+) -> [ModelRequest.Message] {
+    [
+        .init(
+            role: "system",
+            content: chatPrompt(languages: languages, instructions: asking.options?.instructions, tools: tools))
+    ]
         + turns.filter { $0.state == .done }.flatMap {
             [.init(role: "user", content: $0.recalled), .init(role: "assistant", content: $0.answer)]
         } + [.init(role: "user", content: asking.message)]
