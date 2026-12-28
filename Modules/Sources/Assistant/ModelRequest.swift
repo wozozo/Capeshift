@@ -48,7 +48,11 @@ enum ModelRequest {
     }
 
     private static func request(_ path: String) throws -> URLRequest {
-        guard let url = URL(string: "https://opencode.ai/inference/go/openai/v1/" + path) else { throw Failure.invalid }
+        try identified("https://opencode.ai/inference/go/openai/v1/" + path)
+    }
+
+    static func identified(_ address: String) throws -> URLRequest {
+        guard let url = URL(string: address) else { throw Failure.invalid }
         var request = URLRequest(url: url)
         // Go asks apps to identify themselves.
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"

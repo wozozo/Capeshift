@@ -3,6 +3,8 @@ import Foundation
 
 public struct AssistantPreferences: Codable, Equatable, Sendable {
     public var enabled = false
+    /// Whether models may search the web in chats. Like `enabled`, each Mac decides.
+    var searches = false
     var defaultModel = ModelChoice.standard
     /// The models of the built-in commands that don’t follow the default, by command ID.
     var models = [String: ModelChoice]()
@@ -13,6 +15,7 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        searches = try values.decodeIfPresent(Bool.self, forKey: .searches) ?? searches
         defaultModel = try values.decodeIfPresent(ModelChoice.self, forKey: .defaultModel) ?? defaultModel
         models = try values.decodeIfPresent([String: ModelChoice].self, forKey: .models) ?? models
     }
@@ -96,6 +99,14 @@ public struct AssistantAnswer: Equatable, Sendable {
         return (lines(of: bytes), (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
+    private static func body(_ lines: AsyncThrowingStream<String, Error>) async throws -> String {
+        var body = ""
+        for try await line in lines { body += line + "\n" }
+        // A cancelled stream ends without an error.
+        try Task.checkCancellation()
+        return body
+    }
+
     /// Splits at line feeds only. `AsyncLineSequence` also splits at characters that JSON may contain, such as U+2028.
     nonisolated static func lines<Bytes: AsyncSequence & Sendable>(
         of bytes: Bytes
@@ -151,11 +162,7 @@ public struct AssistantAnswer: Equatable, Sendable {
         do {
             let (lines, status) = try await send(ModelRequest.models())
             guard status == 200 else { throw Failure.message("OpenCode Go didn’t return the list of models.") }
-            var body = ""
-            for try await line in lines { body += line + "\n" }
-            // A cancelled stream ends without an error.
-            try Task.checkCancellation()
-            catalog = try ModelInfo.parse(Data(body.utf8))
+            catalog = try ModelInfo.parse(Data(await Self.body(lines).utf8))
             catalogIssue = nil
         } catch is CancellationError {
         } catch URLError.cancelled {
@@ -238,6 +245,36 @@ public struct AssistantAnswer: Equatable, Sendable {
         return key
     }
 
+    /// Searches the web, which costs money. Throws a `ChatSearch.Problem` if it doesn’t work.
+    func search(_ query: String) async throws -> [ChatSearch.Result] {
+        guard preferences.searches else { throw ChatSearch.Problem.turnedOff }
+        return try ChatSearch.results(await askSearch { try ChatSearch.request(query, key: $0) })
+    }
+
+    /// Why searches wouldn’t work, without running one.
+    func searchProblem() async -> ChatSearch.Problem? {
+        do {
+            _ = try await askSearch(ChatSearch.availability)
+            return nil
+        } catch { return error as? ChatSearch.Problem }
+    }
+
+    /// Throws a `ChatSearch.Problem` or a `CancellationError`.
+    private func askSearch(_ request: (String) throws -> URLRequest) async throws -> String {
+        guard let key = try? savedKey() else { throw ChatSearch.Problem.key }
+        do {
+            let (lines, status) = try await send(request(key))
+            if let problem = ChatSearch.Problem(status: status) { throw problem }
+            return try await Self.body(lines)
+        } catch let problem as ChatSearch.Problem {
+            throw problem
+        } catch URLError.cancelled {
+            throw CancellationError()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch { throw ChatSearch.Problem.unavailable }
+    }
+
     /// How many characters a chat can have. Counts each one as a token, which is more than most text needs.
     func limit(of model: ModelChoice) -> Int { catalog?.first { $0.id == model.id }?.limit ?? 200_000 }
 
@@ -279,9 +316,7 @@ public struct AssistantAnswer: Equatable, Sendable {
             let (lines, status) = try await send(
                 ModelRequest.make(messages, session: session, key: key, model: model, temperature: temperature))
             guard status == 200 else {
-                var body = ""
-                for try await line in lines { body += line + "\n" }
-                throw ModelRequest.failure(body, status: status)
+                throw ModelRequest.failure(try await Self.body(lines), status: status)
             }
             var reply = ModelReply()
             for try await line in lines where try reply.add(line) { partial(reply.text) }

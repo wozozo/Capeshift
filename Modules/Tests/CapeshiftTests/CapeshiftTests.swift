@@ -1528,6 +1528,82 @@ final class CapeshiftTests: XCTestCase {
         let old = try JSONDecoder().decode(AssistantPreferences.self, from: Data(#"{"enabled":true}"#.utf8))
         XCTAssertTrue(old.enabled)
         XCTAssertEqual(AssistantCommand.allCases.map(old.model), Array(repeating: .standard, count: 4))
+        XCTAssertFalse(old.searches)
+
+        // 検索は、設定がオンのときだけ送る
+        var searchSent = [URLRequest](), searchReply: Result<(String, Int), Error> = .success(("", 200))
+        let searcher = makeAssistant {
+            searchSent.append($0)
+            let (body, status) = try searchReply.get()
+            return (lines(body), status)
+        }
+        func searchProblem() async throws -> ChatSearch.Problem? {
+            do {
+                _ = try await searcher.search("x")
+                return nil
+            } catch let problem as ChatSearch.Problem { return problem }
+        }
+        let refused = try await searchProblem()
+        XCTAssertEqual(refused, .turnedOff)
+        XCTAssertEqual(searchSent, [])
+        var searching = searcher.preferences
+        searching.searches = true
+        try searcher.update(searching)
+        searchReply = .success((#"{"providerID":"opencode","results":[{"url":"https://a.example","title":"A","content":"本文","time":{"published":1760054400000}},{"url":"https://b.example"}]}"#, 200))
+        let found = try await searcher.search("x")
+        XCTAssertEqual(found, [
+            ChatSearch.Result(url: "https://a.example", title: "A", content: "本文", published: Date(timeIntervalSince1970: 1_760_054_400)),
+            ChatSearch.Result(url: "https://b.example", title: nil, content: nil, published: nil),
+        ])
+        let search = try XCTUnwrap(searchSent.last)
+        XCTAssertEqual(search.url?.absoluteString, "https://opencode.ai/console/api/websearch")
+        XCTAssertEqual(search.httpMethod, "POST")
+        XCTAssertEqual(search.httpBody.map { String(decoding: $0, as: UTF8.self) }, #"{"query":"x"}"#)
+        XCTAssertEqual(search.value(forHTTPHeaderField: "Authorization"), "Bearer " + (key ?? ""))
+        XCTAssertEqual(search.timeoutInterval, 30)
+        for (reply, expected) in [
+            (.success(("", 401)), .key), (.success(("", 403)), .key), (.success(("", 402)), .billing), (.success(("", 404)), .off),
+            (.success(("", 451)), .region), (.success(("", 429)), .unavailable), (.success(("", 503)), .unavailable),
+            (.success(("", 500)), .unavailable), (.success(("<html>", 200)), .unavailable), (.failure(URLError(.timedOut)), .unavailable),
+        ] as [(Result<(String, Int), Error>, ChatSearch.Problem)] {
+            searchReply = reply
+            let problem = try await searchProblem()
+            XCTAssertEqual(problem, expected)
+            XCTAssertEqual(expected.isFinal, expected != .unavailable)
+        }
+        searchReply = .failure(URLError(.cancelled))
+        do {
+            _ = try await searchProblem()
+            XCTFail("Expected an error")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual([ChatSearch.Problem.key, .billing, .off, .region, .unavailable, .turnedOff].map(\.message), [
+            "The API key can’t use web search.", "OpenCode couldn’t charge for the search. Check billing in Console.",
+            "Web search is off in your OpenCode workspace.", "Web search isn’t available in your region.",
+            "Web search is unavailable right now.", "Web search was turned off.",
+        ])
+        // 使えるかを調べるときは、料金のかからない方だけに送る
+        for (status, expected) in [(200, nil), (404, .off)] as [(Int, ChatSearch.Problem?)] {
+            searchReply = .success(("[]", status))
+            let problem = await searcher.searchProblem()
+            XCTAssertEqual(problem, expected)
+            XCTAssertEqual(searchSent.last?.url?.absoluteString, "https://opencode.ai/console/api/websearch/provider")
+            XCTAssertEqual(searchSent.last?.httpMethod, "GET")
+        }
+        XCTAssertEqual(searcher.preferences, searching)
+        // 検索するかどうかは、Macごとに決める
+        XCTAssertTrue(try SharedAssistant(AssistantPreferences(), AICommandPreferences()).applying(to: searching).assistant.searches)
+        // 長い結果は、題名とURLを残して短くする
+        let pages = ["a", "b"].map { (name: String) in
+            ChatSearch.Result(url: "https://\(name).example", title: name, content: String(repeating: "あ", count: 5000), published: nil)
+        }
+        let full = ChatSearch.text(pages, limit: 100_000), short = ChatSearch.text(pages, limit: 300)
+        XCTAssertEqual(full.filter { $0 == "あ" }.count, 8000)
+        XCTAssertLessThanOrEqual(short.count, 300)
+        XCTAssertGreaterThan(short.filter { $0 == "あ" }.count, 100)
+        for text in [full, short, ChatSearch.text(pages, limit: 0)] {
+            XCTAssertTrue(text.contains("https://a.example") && text.contains("https://b.example"))
+        }
+        XCTAssertEqual(ChatSearch.text([], limit: 100), "No results.")
 
         let catalogBody = #"""
             {"data":[
