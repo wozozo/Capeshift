@@ -590,6 +590,37 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(try pixels(headed.image())(200, 59), [0, 0, 255, 255])
             XCTAssertTrue(try same(headed.image(), long, from: 60))
 
+            // 固定のサイドバー、ヘッダー、下の入力欄があってもつながり、本文に入力欄が残らない
+            func framed(_ offset: Int) throws -> CGImage {
+                let view = try XCTUnwrap(
+                    CGContext(
+                        data: nil, width: 400, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                view.draw(try shot(long, offset, cover: header), in: CGRect(x: 0, y: 0, width: 400, height: 600))
+                view.setFillColor(CGColor(srgbRed: 0, green: 0.4, blue: 0, alpha: 1))
+                view.fill(CGRect(x: 90, y: 20, width: 260, height: 50))
+                for row in 0..<20 {
+                    view.fill(CGRect(x: 0, y: row * 30, width: 20 + row * 13 % 50, height: 15))
+                }
+                return try XCTUnwrap(view.makeImage())
+            }
+            var fixed = Stitcher(ignoring: 40)
+            for (offset, height) in [(0, 600), (30, 630), (160, 760), (420, 1020), (640, 1240)] {
+                XCTAssertEqual(try fixed.add(framed(offset)), .added, "\(offset)")
+                XCTAssertEqual(fixed.height, height)
+            }
+            XCTAssertEqual(try fixed.add(framed(500)), .unchanged)
+            let (joined, source) = (try pixels(fixed.image()), try pixels(long))
+            // 最後の入力欄より上の本文は、元のページと同じ
+            XCTAssertTrue((60..<1165).allSatisfy { y in (90..<350).allSatisfy { joined($0, y) == source($0, y) } })
+
+            // 点滅するカーソルのような小さな変化では、位置を失わない
+            var still = Stitcher(ignoring: 40)
+            XCTAssertEqual(try still.add(shot(long, 0)), .added)
+            XCTAssertEqual(
+                try still.add(shot(long, 0, cover: CGRect(x: 100, y: 300, width: 40, height: 16))), .unchanged)
+
             // スクロール中だけ右端に出るスクロールバーは、つなぎ方に影響しない
             var barred = Stitcher(ignoring: 40)
             XCTAssertEqual(try barred.add(shot(long, 0)), .added)

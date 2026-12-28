@@ -85,7 +85,7 @@ import ScreenCaptureKit
             let (step, height, preview) = try await joiner.add(image)
             panels.update(size: CGSize(width: image.width, height: height), step: step, preview: preview)
             if outcome == .done { break }
-            repeat { try await Task.sleep(for: .milliseconds(100)) } while step == .full && panels.outcome == nil
+            repeat { try await Task.sleep(for: .milliseconds(30)) } while step == .full && panels.outcome == nil
         }
         panels.close()
         return Frame(try await joiner.image(), scale: scale)
