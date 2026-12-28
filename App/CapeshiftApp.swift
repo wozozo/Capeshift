@@ -519,7 +519,7 @@ struct CapeshiftApp: App {
         guard let assistant, let chats else { return }
         desktop.showChat {
             ChatView(
-                chats, assistant, render: { chatText($0, partial: $1) },
+                chats, assistant, render: { chatText($0, partial: $1, scale: $2) },
                 copy: { [weak self] text in self?.copyAnswer(text) },
                 settings: { [weak self] in self?.configure(page: .assistant) },
                 syncs: { [weak self] in self?.sync.sharesChats == true })

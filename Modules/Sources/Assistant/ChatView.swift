@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// Changes the size of the text in chats, in percent.
+func zoomed(_ percent: Int, by change: Int) -> Int { min(max(percent + change, 70), 200) }
+
 /// The content of the chat window: the chats at the side, and the selected one.
 public struct ChatView: View {
     @ObservedObject private var library: ChatLibrary
@@ -9,10 +12,14 @@ public struct ChatView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var query = ""
     @State private var choosing = false
+    @AppStorage("chatZoom") private var zoom = 100
+    /// Counts the changes of the zoom, so that each one shows the notice again.
+    @State private var zooms = 0
+    @State private var zoomNotice = false
 
     struct Actions {
         /// Applies the Markdown of an answer. A partial one is still arriving.
-        let render: (_ text: String, _ partial: Bool) -> NSAttributedString
+        let render: (_ text: String, _ partial: Bool, _ scale: CGFloat) -> NSAttributedString
         let copy: (String) -> Void
         let settings: () -> Void
         /// Whether a deletion reaches other Macs.
@@ -21,8 +28,8 @@ public struct ChatView: View {
 
     public init(
         _ library: ChatLibrary, _ assistant: Assistant,
-        render: @escaping (_ text: String, _ partial: Bool) -> NSAttributedString, copy: @escaping (String) -> Void,
-        settings: @escaping () -> Void, syncs: @escaping () -> Bool
+        render: @escaping (_ text: String, _ partial: Bool, _ scale: CGFloat) -> NSAttributedString,
+        copy: @escaping (String) -> Void, settings: @escaping () -> Void, syncs: @escaping () -> Bool
     ) {
         self.library = library
         self.assistant = assistant
@@ -39,7 +46,7 @@ public struct ChatView: View {
                 .toolbar {
                     if columns == .detailOnly { ToolbarItem(placement: .navigation) { newChat } }
                     heading
-                    ToolbarItem(placement: .primaryAction) { reasoning }
+                    ToolbarItem(placement: .primaryAction) { options }
                 }
         }
         .frame(minWidth: 640, minHeight: 420)
@@ -121,11 +128,37 @@ public struct ChatView: View {
         }
     }
 
-    private var reasoning: some View {
-        Menu("Reasoning", systemImage: "slider.horizontal.3") {
+    private var options: some View {
+        Menu("Reasoning and Text Size", systemImage: "slider.horizontal.3") {
             ReasoningPicker(choice: model, models: assistant.catalog).pickerStyle(.inline)
+            Divider()
+            zoomButtons
         }
-        .menuIndicator(.hidden).help("Reasoning")
+        .menuIndicator(.hidden).help("Reasoning and Text Size")
+    }
+
+    @ViewBuilder private var zoomButtons: some View {
+        Button("Zoom In") { changeZoom(to: zoomed(zoom, by: 5)) }.keyboardShortcut("+")
+        Button("Zoom Out") { changeZoom(to: zoomed(zoom, by: -5)) }.keyboardShortcut("-")
+        Button("Actual Size") { changeZoom(to: 100) }.keyboardShortcut("0")
+    }
+
+    /// The shortcuts of a menu in the toolbar work only while it is open.
+    private var zoomKeys: some View {
+        Group {
+            zoomButtons
+            // The key of + without Shift, as in browsers.
+            Button("Zoom In") { changeZoom(to: zoomed(zoom, by: 5)) }.keyboardShortcut("=")
+        }
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private var scale: CGFloat { CGFloat(zoomed(zoom, by: 0)) / 100 }
+
+    private func changeZoom(to percent: Int) {
+        zoom = percent
+        zooms += 1
+        AccessibilityNotification.Announcement("Zoomed to \(percent)%").post()
     }
 
     private var model: Binding<ModelChoice?> {
@@ -150,6 +183,22 @@ public struct ChatView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .overlay(alignment: .top) {
+            if zoomNotice {
+                Text("Zoomed to \(zoom)%").padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: .capsule).overlay { Capsule().strokeBorder(.separator) }
+                    .padding(.top, 8).allowsHitTesting(false).transition(.opacity)
+            }
+        }
+        .animation(.default, value: zoomNotice)
+        .background { zoomKeys }
+        .task(id: zooms) {
+            guard zooms > 0 else { return }
+            zoomNotice = true
+            // The next change cancels this and keeps the notice.
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            zoomNotice = false
+        }
     }
 
     private func transcript(_ chat: Conversation) -> some View {
@@ -159,14 +208,15 @@ public struct ChatView: View {
                     ForEach(chat.turns) { turn in
                         let last = turn.id == chat.turns.last?.id
                         TurnView(
-                            turn: turn, retries: last && turn.state != .running && turn.state != .done, actions: actions
+                            turn: turn, retries: last && turn.state != .running && turn.state != .done, scale: scale,
+                            actions: actions
                         ) { library.retry(chat.id) }
                         .equatable()
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .frame(maxWidth: 720).frame(maxWidth: .infinity)
-                .padding(.horizontal, 24).padding(.top, 20)
+                .frame(maxWidth: 720 * scale).frame(maxWidth: .infinity)
+                .padding(.horizontal, 20).padding(.top, 20)
             }
             .modifier(KeepsEnd())
             // The user may have scrolled up before asking.
@@ -188,10 +238,10 @@ public struct ChatView: View {
                 .background(.regularMaterial, in: .rect(cornerRadius: 10))
             }
             HStack(alignment: .bottom, spacing: 8) {
-                Composer(text: draft, focus: library.focus, send: library.send)
+                Composer(text: draft, focus: library.focus, scale: scale, send: library.send)
                     .overlay(alignment: .topLeading) {
                         if draft.wrappedValue.isEmpty {
-                            Text("Ask anything…").foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 7)
+                            Text("Ask anything…").font(.system(size: 13 * scale)).foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 7)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
@@ -244,30 +294,31 @@ private struct KeepsEnd: ViewModifier {
 private struct TurnView: View, Equatable {
     let turn: ChatTurn
     let retries: Bool
+    let scale: CGFloat
     let actions: ChatView.Actions
     let retry: () -> Void
 
     nonisolated static func == (old: TurnView, new: TurnView) -> Bool {
-        old.turn == new.turn && old.retries == new.retries
+        old.turn == new.turn && old.retries == new.retries && old.scale == new.scale
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let command = turn.command {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(command).font(.headline)
+                    Text(command).font(.system(size: 13 * scale, weight: .semibold))
                     if let source = turn.source {
-                        DisclosureGroup("Original Text") { SourceText(text: source).frame(height: 220) }
+                        DisclosureGroup("Original Text") { SourceText(text: source, scale: scale).frame(height: 220) }
                             .foregroundStyle(.secondary)
                     }
                 }
             } else {
-                Text(turn.text).textSelection(.enabled)
+                Text(turn.text).font(.system(size: 15 * scale)).foregroundStyle(.secondary).textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.quaternary, in: .rect(cornerRadius: 12))
+                    .background(.quinary, in: .rect(cornerRadius: 16))
                     .padding(.leading, 60).frame(maxWidth: .infinity, alignment: .trailing)
             }
-            if !turn.answer.isEmpty { MessageText(text: actions.render(turn.answer, turn.state != .done)) }
+            if !turn.answer.isEmpty { MessageText(text: actions.render(turn.answer, turn.state != .done, scale)) }
             switch turn.state {
             case .running: if turn.answer.isEmpty { ProgressView().controlSize(.small) }
             case .done:

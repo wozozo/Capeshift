@@ -1,8 +1,33 @@
 import AppKit
 
-/// An answer in a chat, with its Markdown applied.
-public func chatText(_ text: String, partial: Bool) -> NSAttributedString {
-    answerText(displayable(text), markdown: true, partial: partial)
+/// An answer in a chat, with its Markdown applied. At a scale of 1 it looks as in the answer panel.
+public func chatText(_ text: String, partial: Bool, scale: CGFloat) -> NSAttributedString {
+    scaled(answerText(displayable(text), markdown: true, partial: partial), by: scale)
+}
+
+/// Scales the fonts and the space around them.
+private func scaled(_ text: NSAttributedString, by scale: CGFloat) -> NSAttributedString {
+    let result = NSMutableAttributedString(attributedString: text)
+    let all = NSRange(location: 0, length: text.length)
+    text.enumerateAttribute(.font, in: all) { value, range, _ in
+        guard let font = value as? NSFont else { return }
+        let larger = NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) ?? font
+        result.addAttribute(.font, value: larger, range: range)
+    }
+    text.enumerateAttribute(.kern, in: all) { value, range, _ in
+        if let space = value as? NSNumber { result.addAttribute(.kern, value: space.doubleValue * scale, range: range) }
+    }
+    text.enumerateAttribute(.paragraphStyle, in: all) { value, range, _ in
+        guard let old = value as? NSParagraphStyle, let style = old.mutableCopy() as? NSMutableParagraphStyle
+        else { return }
+        style.lineSpacing *= scale
+        style.paragraphSpacingBefore *= scale
+        style.paragraphSpacing *= scale
+        style.headIndent *= scale
+        style.tabStops = old.tabStops.map { NSTextTab(textAlignment: $0.alignment, location: $0.location * scale) }
+        result.addAttribute(.paragraphStyle, value: style, range: range)
+    }
+    return result
 }
 
 /// The answer in a size for reading. `markdown` applies headings, lists, code blocks and inline styles, and leaves other
@@ -44,13 +69,17 @@ func answerText(_ text: String, markdown: Bool, partial: Bool = false) -> NSAttr
             let main = heading.1.count < 3
             result.append(
                 paragraph(
-                    inline(line[heading.range.upperBound...], size: main ? 21 : 16, weight: .semibold),
-                    before: result.length > 0 ? 8 : 0, after: main ? 10 : 6))
+                    inline(line[heading.range.upperBound...], size: main ? 21 : 16, weight: .bold),
+                    before: result.length > 0 ? (main ? 16 : 8) : 0, after: main ? 10 : 6))
         } else if let bullet = line.prefixMatch(of: #/[-*•]\s+/#) {
             let item = NSMutableAttributedString(
                 string: "•\t", attributes: style(size: 15, color: .secondaryLabelColor))
             item.append(inline(line[bullet.range.upperBound...], size: 15))
             result.append(paragraph(item, after: 8, indent: 18))
+        } else if let number = line.prefixMatch(of: #/(\d{1,3}[.)])\s+/#) {
+            let item = NSMutableAttributedString(string: number.1 + "\t", attributes: style(size: 15))
+            item.append(inline(line[number.range.upperBound...], size: 15))
+            result.append(paragraph(item, after: 8, indent: number.1.count > 2 ? 32 : 24))
         } else {
             result.append(paragraph(inline(line[...], size: 15), after: 14))
         }
@@ -102,19 +131,33 @@ private func paragraph(
     return result
 }
 
+/// Makes room for the background of code where there is no space, as in Japanese.
+private func separate(_ text: NSMutableAttributedString, from next: String) {
+    guard text.string.last?.isWhitespace == false, next.first?.isWhitespace == false else { return }
+    let last = (text.string as NSString).rangeOfComposedCharacterSequence(at: text.length - 1)
+    text.addAttribute(.kern, value: 6, range: last)
+}
+
 private func inline(_ text: Substring, size: CGFloat, weight: NSFont.Weight = .regular) -> NSAttributedString {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     guard let parsed = try? AttributedString(markdown: String(text), options: options) else {
         return NSAttributedString(string: String(text), attributes: style(size: size, weight: weight))
     }
     let result = NSMutableAttributedString()
+    var afterCode = false
     for run in parsed.runs {
+        let intent = run.inlinePresentationIntent ?? []
         // Semibold is hard to tell from regular text in Japanese.
-        let bold = run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
-        result.append(
-            NSAttributedString(
-                string: String(parsed[run.range].characters),
-                attributes: style(size: size, weight: bold ? .bold : weight)))
+        let weight = intent.contains(.stronglyEmphasized) ? .bold : weight
+        var attributes = style(size: size, weight: weight)
+        if intent.contains(.code) {
+            attributes[.font] = NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+            attributes[.backgroundColor] = NSColor.quaternaryLabelColor
+        }
+        let text = String(parsed[run.range].characters)
+        if intent.contains(.code) || afterCode { separate(result, from: text) }
+        afterCode = intent.contains(.code)
+        result.append(NSAttributedString(string: text, attributes: attributes))
     }
     return result
 }

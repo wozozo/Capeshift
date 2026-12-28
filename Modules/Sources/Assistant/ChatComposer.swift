@@ -19,9 +19,10 @@ struct Composer: NSViewRepresentable {
     @Binding var text: String
     /// Takes the keyboard each time this changes.
     let focus: Int
+    var scale: CGFloat = 1
     let send: () -> Void
 
-    private static let font = NSFont.preferredFont(forTextStyle: .body)
+    private var font: NSFont { .systemFont(ofSize: 13 * scale) }
     private static let inset = NSSize(width: 4, height: 7)
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -56,7 +57,6 @@ struct Composer: NSViewRepresentable {
         scroll.autohidesScrollers = true
         if let view = scroll.documentView as? NSTextView {
             view.delegate = context.coordinator
-            view.font = Self.font
             view.isRichText = false
             view.allowsUndo = true
             view.drawsBackground = false
@@ -69,6 +69,7 @@ struct Composer: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? NSTextView else { return }
+        if view.font != font { view.font = font }
         // Replacing the text would end a conversion.
         if view.string != text, !view.hasMarkedText() {
             view.string = text
@@ -83,9 +84,9 @@ struct Composer: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
-        let line = NSLayoutManager().defaultLineHeight(for: Self.font)
+        let line = NSLayoutManager().defaultLineHeight(for: font)
         let content = messageHeight(
-            NSAttributedString(string: text, attributes: [.font: Self.font]), width: width - Self.inset.width * 2)
+            NSAttributedString(string: text, attributes: [.font: font]), width: width - Self.inset.width * 2)
         return CGSize(width: width, height: min(max(content, line), line * 8) + Self.inset.height * 2)
     }
 }
@@ -101,6 +102,32 @@ struct Composer: NSViewRepresentable {
     return ceil(max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY))
 }
 
+/// Rounds the background of code within a line.
+private final class CodeLayoutManager: NSLayoutManager {
+    override func fillBackgroundRectArray(
+        _ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor
+    ) {
+        // The selection is drawn here too.
+        guard color == textStorage?.attribute(.backgroundColor, at: range.location, effectiveRange: nil) as? NSColor,
+            let font = textStorage?.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+        else { return super.fillBackgroundRectArray(rects, count: count, forCharacterRange: range, color: color) }
+        guard let container = textContainers.first, let origin = firstTextView?.textContainerOrigin else { return }
+        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        // Half of the space that may follow the code is padding.
+        let space = textStorage?.attribute(.kern, at: NSMaxRange(range) - 1, effectiveRange: nil) as? CGFloat ?? 0
+        enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, line, _ in
+            let part = NSIntersectionRange(line, glyphs)
+            let code = self.boundingRect(forGlyphRange: part, in: container)
+            // Without the space between lines.
+            let height = min(code.height, self.defaultLineHeight(for: font) + 2)
+            let trailing = space > 0 && NSMaxRange(part) == NSMaxRange(glyphs) ? -space / 2 : 3
+            let box = CGRect(
+                x: origin.x + code.minX - 3, y: origin.y + code.minY, width: code.width + 3 + trailing, height: height)
+            NSBezierPath(roundedRect: box, xRadius: height / 4, yRadius: height / 4).fill()
+        }
+    }
+}
+
 /// Text that can be selected across paragraphs, as high as its content.
 struct MessageText: NSViewRepresentable {
     let text: NSAttributedString
@@ -110,7 +137,8 @@ struct MessageText: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSTextView {
-        let view = NSTextView()
+        let view = NSTextView(usingTextLayoutManager: false)
+        view.textContainer?.replaceLayoutManager(CodeLayoutManager())
         view.isEditable = false
         // Copies the selection without its fonts and colors.
         view.isRichText = false
@@ -138,6 +166,7 @@ struct MessageText: NSViewRepresentable {
 /// Long text in a scroll view of its own, which lays out only what is visible.
 struct SourceText: NSViewRepresentable {
     let text: String
+    let scale: CGFloat
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -148,12 +177,15 @@ struct SourceText: NSViewRepresentable {
             view.isRichText = false
             view.drawsBackground = false
             view.textContainerInset = NSSize(width: 4, height: 6)
-            view.font = .preferredFont(forTextStyle: .callout)
             view.textColor = .secondaryLabelColor
             view.string = text
         }
         return scroll
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {}
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView else { return }
+        let font = NSFont.systemFont(ofSize: 12 * scale)
+        if view.font != font { view.font = font }
+    }
 }

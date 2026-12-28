@@ -1739,6 +1739,12 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(answerText(part, markdown: true, partial: true).string, shown, part)
         }
         XCTAssertEqual(answerText("2 ** 3", markdown: true).string, "2 ** 3")
+        // 番号と文中のコード
+        let steps = answerText("1. `ls -a` を実行\n10) 終わり\n2026.5 は番号ではない", markdown: true)
+        XCTAssertEqual(steps.string, "1.\tls -a を実行\n10)\t終わり\n2026.5 は番号ではない")
+        let spans = [3, 9].map { steps.attributes(at: $0, effectiveRange: nil) }
+        XCTAssertEqual(spans.map { ($0[.font] as? NSFont)?.isFixedPitch }, [true, false])
+        XCTAssertEqual(spans.map { $0[.backgroundColor] == nil }, [false, true])
         // コードは字下げ、空行、記号を保つ
         let code = answerText("例\n\n```swift\nif a {\n    b * c\n\n}\n```\n\n**終わり**", markdown: true)
         XCTAssertEqual(code.string, "例\nif a {\n    b * c\n\n}\n終わり")
@@ -2290,7 +2296,23 @@ final class CapeshiftTests: XCTestCase {
         let long = NSAttributedString(
             string: String(repeating: "あ", count: 100), attributes: [.font: NSFont.systemFont(ofSize: 15)])
         XCTAssertGreaterThan(messageHeight(long, width: 200), messageHeight(long, width: 800) * 2)
-        XCTAssertEqual(chatText("**大事**", partial: false).string, "大事")
+        // 文字の大きさは5%ずつ、範囲の中で変わる。行間や字下げも合わせて変わる
+        XCTAssertEqual(zoomed(100, by: 5), 105)
+        XCTAssertEqual(zoomed(200, by: 5), 200)
+        XCTAssertEqual(zoomed(70, by: -5), 70)
+        XCTAssertEqual(zoomed(0, by: 0), 70)
+        let message = "**大事**\n- `a`"
+        let normal = chatText(message, partial: false, scale: 1), larger = chatText(message, partial: false, scale: 2)
+        XCTAssertEqual(normal.string, "大事\n•\ta")
+        XCTAssertEqual(larger.string, normal.string)
+        for place in [0, 3, 5] {
+            let sizes = [normal, larger].compactMap { ($0.attribute(.font, at: place, effectiveRange: nil) as? NSFont)?.pointSize }
+            XCTAssertEqual(sizes, [15, 30])
+        }
+        let indents = [normal, larger].compactMap {
+            ($0.attribute(.paragraphStyle, at: 5, effectiveRange: nil) as? NSParagraphStyle)?.headIndent
+        }
+        XCTAssertEqual(indents, [18, 36])
     }
 
     @MainActor func testBrowserPages() async throws {

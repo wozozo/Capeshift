@@ -131,7 +131,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Requests go directly to OpenCode Go, with no tools provided. The result is shown as it arrives and can't be copied or used as a replacement until it is complete. Requests time out after 60 seconds without any data, or after 5 minutes in total. If a response is cut off partway, only the reason is shown.
 - The selection is read through Accessibility. If that fails, Capeshift sends ⌘C and then restores the clipboard. Copies made during this time are not recorded in history. The ⌘C fallback doesn't support keyboard layouts where C isn't in its QWERTY position.
 - Closing the panel or clicking elsewhere cancels the request. Replacing pastes the text the same way as a snippet, but doesn't expand placeholders.
-- Summaries are shown with headings, lists, and bold text formatted; copying and replacing use the Markdown as is. Translations are shown with any symbols unchanged. Part of the text can be selected and copied with ⌘C, without formatting.
+- Summaries are shown with headings, lists, bold text, and code formatted; copying and replacing use the Markdown as is. Translations are shown with any symbols unchanged. Part of the text can be selected and copied with ⌘C, without formatting.
 
 ### Choosing models
 
@@ -156,6 +156,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Return sends, ⇧Return adds a line, ⌘N starts a new chat, and ⌘. stops the answer. Return that confirms a conversion, such as from kana to kanji, doesn't send.
 - Each question sends the whole chat, so that the model knows what was said. Turns without a complete answer are left out. If the chat is longer than the model accepts, counting a character as a token, nothing is sent and old messages are never dropped silently. If the limit isn't known, it is 200,000 characters.
 - The sidebar groups chats by when they were last used, and its search covers titles and messages. Clicking the title opens a searchable list of models with the ones used last at the top.
+- ⌘+ and ⌘- change the size of the questions, answers, and composer in steps of 5%, from 70% to 200%, and ⌘0 returns to 100%. The size is kept on each Mac.
 - The model can change within a chat, from the next message on. New chats start with the default model.
 - Each chat has one answer at a time; different chats can have theirs at once. If an answer fails, is cut off, or is stopped, what arrived stays with the reason. Try Again replaces only that turn. Nothing is sent again automatically.
 - The question is saved before it is sent, and the answer once it ends. A complete turn never changes. A chat that can't be read isn't listed, overwritten, or deleted.
@@ -218,7 +219,7 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |
 | `Backups/settings.json` | Shared settings from before each of the last 5 applies | No |
 
-Usage counts are kept in UserDefaults, and launch at login is kept in macOS login items.
+Usage counts and the text size of chats are kept in UserDefaults, and launch at login is kept in macOS login items.
 
 ## Syncing between Macs
 
