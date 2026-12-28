@@ -14,10 +14,16 @@ import Foundation
     @Published private(set) var focus = 0
     /// Why the last action failed.
     @Published private(set) var issue: String?
-    /// The models chosen for the next question.
-    @Published private var choices = [UUID?: ModelChoice]()
+    /// What was chosen for the next question, by chat.
+    @Published private var choices = [UUID?: Choice]()
     /// Called after an answer is complete or a chat is deleted.
     public var changed: () -> Void = {}
+
+    private struct Choice {
+        var model: ModelChoice?
+        var options: ChatOptions?
+    }
+
     private let assistant: Assistant
     private let files: ChatFiles
     private var tasks = [UUID: Task<Void, Never>]()
@@ -45,7 +51,11 @@ import Foundation
     func conversation(_ id: UUID?) -> Conversation? { conversations.first { $0.id == id } }
 
     func model(for id: UUID?) -> ModelChoice {
-        choices[id] ?? conversation(id)?.turns.last?.model ?? assistant.preferences.defaultModel
+        choices[id]?.model ?? conversation(id)?.turns.last?.model ?? assistant.preferences.defaultModel
+    }
+
+    func options(for id: UUID?) -> ChatOptions {
+        choices[id]?.options ?? conversation(id)?.turns.last?.options ?? ChatOptions()
     }
 
     /// The last three models that chats used.
@@ -58,7 +68,9 @@ import Foundation
         return result
     }
 
-    func choose(_ model: ModelChoice, for id: UUID?) { choices[id] = model }
+    func choose(_ model: ModelChoice, for id: UUID?) { choices[id, default: Choice()].model = model }
+
+    func set(_ options: ChatOptions, for id: UUID?) { choices[id, default: Choice()].options = options }
 
     /// Sends the draft of the selected chat. It stays if it can’t be sent.
     func send() {
@@ -68,7 +80,7 @@ import Foundation
         let conversation = conversation(id)
         // The clock of a Mac that added the last turn may be ahead.
         let date = max(.now, (conversation?.updated ?? .distantPast).addingTimeInterval(0.001))
-        let turn = ChatTurn(id: UUID(), date: date, model: model(for: id), text: text)
+        let turn = ChatTurn(id: UUID(), date: date, model: model(for: id), options: savedOptions(for: id), text: text)
         guard let sent = ask(turn, in: conversation ?? Conversation(turns: [])) else { return }
         drafts[id] = nil
         choices[id] = nil
@@ -79,9 +91,15 @@ import Foundation
     func retry(_ id: UUID) {
         guard let conversation = conversation(id), let last = conversation.turns.last, last.state != .done else { return }
         let turn = ChatTurn(
-            id: last.id, date: last.date, model: model(for: id), command: last.command, text: last.text,
-            source: last.source)
+            id: last.id, date: last.date, model: model(for: id), options: savedOptions(for: id),
+            command: last.command, text: last.text, source: last.source)
         if ask(turn, in: conversation) != nil { choices[id] = nil }
+    }
+
+    private func savedOptions(for id: UUID?) -> ChatOptions? {
+        var options = options(for: id)
+        if options.instructions?.allSatisfy(\.isWhitespace) == true { options.instructions = nil }
+        return options == ChatOptions() ? nil : options
     }
 
     func stop(_ id: UUID) { tasks[id]?.cancel() }

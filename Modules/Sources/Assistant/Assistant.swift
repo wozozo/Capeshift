@@ -216,8 +216,11 @@ public struct AssistantAnswer: Equatable, Sendable {
     func reply(
         to asking: ChatTurn, after turns: [ChatTurn], session: UUID, partial: Partial = { _ in }
     ) async throws -> String {
-        try await complete(
-            messages(asking, after: turns), session: session, model: asking.model, partial: partial)
+        // The model may have changed since the user set it, and one that doesn’t accept it could refuse the question.
+        let accepts = catalog?.first { $0.id == asking.model.id }?.temperature == true
+        return try await complete(
+            messages(asking, after: turns), session: session, model: asking.model,
+            temperature: accepts ? asking.options?.temperature : nil, partial: partial)
     }
 
     private func messages(_ asking: ChatTurn, after turns: [ChatTurn]) throws -> [ModelRequest.Message] {
@@ -268,12 +271,13 @@ public struct AssistantAnswer: Equatable, Sendable {
     }
 
     private func complete(
-        _ messages: [ModelRequest.Message], session: UUID, model: ModelChoice, partial: Partial
+        _ messages: [ModelRequest.Message], session: UUID, model: ModelChoice, temperature: Double? = nil,
+        partial: Partial
     ) async throws -> String {
         let key = try savedKey()
         do {
             let (lines, status) = try await send(
-                ModelRequest.make(messages, session: session, key: key, model: model))
+                ModelRequest.make(messages, session: session, key: key, model: model, temperature: temperature))
             guard status == 200 else {
                 var body = ""
                 for try await line in lines { body += line + "\n" }

@@ -158,6 +158,9 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - The sidebar groups chats by when they were last used, and its search covers titles and messages. Clicking the title opens a searchable list of models with the ones used last at the top.
 - ⌘+ and ⌘- change the size of the questions, answers, and composer in steps of 5%, from 70% to 200%, and ⌘0 returns to 100%. The size is kept on each Mac.
 - The model can change within a chat, from the next message on. New chats start with the default model.
+- Chat Settings, at the right, sets the model, creativity, reasoning, and additional instructions of the selected chat, and the text size of all chats. Like the model, they apply from the next message on, are saved with that message, and don't carry over to new chats. Changes that no message was sent with are lost when the app quits.
+- Creativity is the temperature: 0.2, 0.6, or 1. Auto leaves it to the model. It is shown and sent only for models that the list of models says accept one, so not until the list is read. Additional instructions are added to the prompt.
+- The settings besides the model are one optional value of a turn, `ChatOptions`. A new one, such as the tools a chat may use, goes there as an optional value, so that chats of other versions can still be read. An older version leaves out what it doesn't know when it saves a chat.
 - Each chat has one answer at a time; different chats can have theirs at once. If an answer fails, is cut off, or is stopped, what arrived stays with the reason. Try Again replaces only that turn. Nothing is sent again automatically.
 - The question is saved before it is sent, and the answer once it ends. A complete turn never changes. A chat that can't be read isn't listed, overwritten, or deleted.
 - Once a translation, summary, or answer of an AI command is complete, ⌘J continues it in a new chat with the same model, without running the command again. The chat gets the text that was sent and a short form of the request, because the prompts of commands forbid questions about the text. Commands that replace the selection don't offer this.
@@ -190,7 +193,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Features that record or monitor are off by default. If a permission is denied, only the feature that needs it is disabled.
 - Key sequences, search text, images, recognized text, and the contents of the clipboard and snippets are never logged.
 - The selection or page text is sent to OpenCode Go only when a translation, summary, or AI command is run. How long the provider keeps it, and whether it may train on it, depends on the chosen model. The API key is stored in the keychain and is never included in settings, logs, or sync.
-- A chat sends its messages to the chosen model each time the user asks. Chats stay on this Mac, unencrypted, until they are deleted. They are copied to the sync folder only if the user turns that on.
+- A chat sends its messages and additional instructions to the chosen model each time the user asks. Chats stay on this Mac, unencrypted, until they are deleted. They are copied to the sync folder only if the user turns that on.
 - When adding anything that sends data externally, show the destination and what will be sent before it runs.
 
 ## Saving settings

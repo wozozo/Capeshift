@@ -12,6 +12,7 @@ public struct ChatView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var query = ""
     @State private var choosing = false
+    @State private var showsSettings = false
     @AppStorage("chatZoom") private var zoom = 100
     /// Counts the changes of the zoom, so that each one shows the notice again.
     @State private var zooms = 0
@@ -38,17 +39,33 @@ public struct ChatView: View {
 
     public var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            sidebar.navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
-                .toolbar { if columns != .detailOnly { ToolbarItem { newChat } } }
+            sidebar
+                // The system puts its button at the right edge of an open sidebar. This one stays where it is when closed.
+                .toolbar(removing: columns == .detailOnly ? nil : .sidebarToggle)
+                .toolbar {
+                    if columns != .detailOnly {
+                        ToolbarItem { hideSidebar }
+                        space
+                        ToolbarItem { newChat }
+                    }
+                }
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
         } detail: {
             detail
                 .navigationTitle(title)
                 .toolbar {
                     if columns == .detailOnly { ToolbarItem(placement: .navigation) { newChat } }
                     heading
-                    ToolbarItem(placement: .primaryAction) { options }
+                    if !showsSettings {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Chat Settings", systemImage: "slider.horizontal.3") { showsSettings = true }
+                                .help("Chat Settings")
+                        }
+                    }
                 }
         }
+        // Around the split view, the settings reach the top of the window.
+        .inspector(isPresented: $showsSettings) { settings }
         .frame(minWidth: 640, minHeight: 420)
         .confirmationDialog(
             "Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -61,6 +78,16 @@ public struct ChatView: View {
     }
 
     private var title: String { library.conversation(library.selected)?.title ?? "New Chat" }
+
+    private var hideSidebar: some View {
+        Button("Hide Sidebar", systemImage: "sidebar.left") { withAnimation { columns = .detailOnly } }
+            .help("Hide Sidebar")
+    }
+
+    /// Pushes the items after it to the right edge.
+    @ToolbarContentBuilder private var space: some ToolbarContent {
+        if #available(macOS 26, *) { ToolbarSpacer(.flexible) } else { ToolbarItem { Spacer() } }
+    }
 
     private var newChat: some View {
         Button("New Chat", systemImage: "square.and.pencil", action: library.newChat)
@@ -108,45 +135,42 @@ public struct ChatView: View {
             }
             .buttonStyle(.plain).help("Change Model").accessibilityHint("Change Model")
             .popover(isPresented: $choosing, arrowEdge: .bottom) {
-                ChatModelList(
-                    models: assistant.catalog, recent: library.recentModels, current: library.model(for: library.selected),
-                    issue: assistant.catalogIssue
-                ) {
-                    library.choose($0, for: library.selected)
-                    choosing = false
-                }
-                .task { await assistant.refreshModels() }
+                ChatModelPicker(library: library, assistant: assistant) { choosing = false }
             }
         }
-        // The space keeps the other items at the right edge.
-        if #available(macOS 26, *) {
-            item.sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.flexible)
-        } else {
-            item
-            ToolbarItem { Spacer() }
+        if #available(macOS 26, *) { item.sharedBackgroundVisibility(.hidden) } else { item }
+        space
+    }
+
+    private var settings: some View {
+        ChatSettings(library: library, assistant: assistant, zoom: zoom, changeZoom: changeZoom)
+            .toolbar {
+                if showsSettings {
+                    space
+                    settingsTitle
+                    space
+                    ToolbarItem {
+                        Button("Close Chat Settings", systemImage: "xmark") { showsSettings = false }
+                            .help("Close Chat Settings")
+                    }
+                }
+            }
+            .inspectorColumnWidth(min: 230, ideal: 256, max: 340)
+    }
+
+    @ToolbarContentBuilder private var settingsTitle: some ToolbarContent {
+        let item = ToolbarItem {
+            Text("Chat Settings").foregroundStyle(.secondary).fixedSize().accessibilityAddTraits(.isHeader)
         }
+        if #available(macOS 26, *) { item.sharedBackgroundVisibility(.hidden) } else { item }
     }
 
-    private var options: some View {
-        Menu("Reasoning and Text Size", systemImage: "slider.horizontal.3") {
-            ReasoningPicker(choice: model, models: assistant.catalog).pickerStyle(.inline)
-            Divider()
-            zoomButtons
-        }
-        .menuIndicator(.hidden).help("Reasoning and Text Size")
-    }
-
-    @ViewBuilder private var zoomButtons: some View {
-        Button("Zoom In") { changeZoom(to: zoomed(zoom, by: 5)) }.keyboardShortcut("+")
-        Button("Zoom Out") { changeZoom(to: zoomed(zoom, by: -5)) }.keyboardShortcut("-")
-        Button("Actual Size") { changeZoom(to: 100) }.keyboardShortcut("0")
-    }
-
-    /// The shortcuts of a menu in the toolbar work only while it is open.
+    /// Works whether the settings are open or not.
     private var zoomKeys: some View {
         Group {
-            zoomButtons
+            Button("Zoom In") { changeZoom(to: zoomed(zoom, by: 5)) }.keyboardShortcut("+")
+            Button("Zoom Out") { changeZoom(to: zoomed(zoom, by: -5)) }.keyboardShortcut("-")
+            Button("Actual Size") { changeZoom(to: 100) }.keyboardShortcut("0")
             // The key of + without Shift, as in browsers.
             Button("Zoom In") { changeZoom(to: zoomed(zoom, by: 5)) }.keyboardShortcut("=")
         }
@@ -159,12 +183,6 @@ public struct ChatView: View {
         zoom = percent
         zooms += 1
         AccessibilityNotification.Announcement("Zoomed to \(percent)%").post()
-    }
-
-    private var model: Binding<ModelChoice?> {
-        Binding(
-            get: { library.model(for: library.selected) },
-            set: { if let choice = $0 { library.choose(choice, for: library.selected) } })
     }
 
     private var detail: some View {

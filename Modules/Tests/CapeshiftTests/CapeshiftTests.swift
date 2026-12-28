@@ -1899,7 +1899,7 @@ final class CapeshiftTests: XCTestCase {
             AssistantPreferences(), issue: nil, key: APIKey(read: { key }, write: { _ in }),
             send: { request in
                 if request.httpMethod == "GET" {
-                    return (lines(#"{"data":[{"id":"small","name":"Small","type":"chat","limit":{"context":2000}}]}"#), 200)
+                    return (lines(#"{"data":[{"id":"small","name":"Small","type":"chat","limit":{"context":2000},"capabilities":{"temperature":true}},{"id":"fixed","name":"Fixed","type":"chat","capabilities":{"temperature":false}}]}"#), 200)
                 }
                 sent.append(request)
                 return (manual ? AsyncThrowingStream { open.append($0) } : lines(delta("答え", #""stop""#)), 200)
@@ -2119,6 +2119,30 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(Array(context.dropFirst(2)), ["## 要約", "詳しく"])
         XCTAssertEqual(chat(continued.id)?.turns.last?.model, model)
 
+        // 会話の設定は次の質問から使い、会話と一緒に保存する。新しい会話には引き継がない
+        func temperature() throws -> Double? {
+            let body = try JSONSerialization.jsonObject(with: XCTUnwrap(sent.last?.httpBody)) as? [String: Any]
+            return body?["temperature"] as? Double
+        }
+        XCTAssertNil(try temperature())
+        XCTAssertNil(chat(continued.id)?.turns.last?.options)
+        let options = ChatOptions(instructions: "敬語で答える", temperature: 0.2)
+        library.set(options, for: continued.id)
+        ask("設定あり", in: continued.id)
+        try await until { library.running.isEmpty }
+        XCTAssertEqual(try temperature(), 0.2)
+        XCTAssertTrue(try XCTUnwrap(messages(sent.last)[0]["content"]).hasSuffix("\n敬語で答える"))
+        XCTAssertEqual(ChatLibrary(assistant, files: files).options(for: continued.id), options)
+        XCTAssertEqual(library.options(for: nil), ChatOptions())
+        // 温度を受け付けないモデルには送らない。空白だけの指示は無いものとして扱う
+        library.choose(ModelChoice(id: "fixed", name: "Fixed"), for: continued.id)
+        library.set(ChatOptions(instructions: " \n", temperature: 0.2), for: continued.id)
+        ask("温度なし", in: continued.id)
+        try await until { library.running.isEmpty }
+        XCTAssertNil(try temperature())
+        XCTAssertEqual(chat(continued.id)?.turns.last?.options, ChatOptions(temperature: 0.2))
+        XCTAssertEqual(try messages(sent.last)[0]["content"], asked[0]["content"])
+
         // 会話の同期。一つのフォルダを二台で使う
         let shared = root.appending(path: "Shared/chats")
         let filesA = ChatFiles(directory: root.appending(path: "A")), filesB = ChatFiles(directory: root.appending(path: "B"))
@@ -2326,7 +2350,7 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertTrue(listed[0].matches(" 質問 "))
         XCTAssertTrue(listed[0].matches(" "))
         XCTAssertFalse(listed[0].matches("ない"))
-        XCTAssertEqual(library.recentModels.map(\.id).first, "small")
+        XCTAssertEqual(library.recentModels.map(\.id).first, "fixed")
         XCTAssertEqual(Set(library.recentModels.map(\.id)).count, library.recentModels.count)
 
         // 変換を確定する↩では送信しない

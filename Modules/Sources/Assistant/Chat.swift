@@ -1,5 +1,13 @@
 import Foundation
 
+/// What the user set for a chat besides the model. Every value is optional, so that chats from other versions can be read.
+struct ChatOptions: Codable, Equatable, Sendable {
+    /// Added to the prompt.
+    var instructions: String?
+    /// How much the answers vary. Nil leaves it to the model.
+    var temperature: Double?
+}
+
 /// A question and its answer. It never changes once it is done, so Macs can share it without conflicts.
 struct ChatTurn: Codable, Equatable, Identifiable, Sendable {
     enum State: String, Codable, Sendable { case running, done, failed, stopped }
@@ -10,6 +18,8 @@ struct ChatTurn: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let date: Date
     let model: ModelChoice
+    /// Nil if nothing was set.
+    var options: ChatOptions?
     /// The command whose answer this is, if the chat continues one.
     var command: String?
     /// What the user asked.
@@ -37,7 +47,7 @@ struct ChatTurn: Codable, Equatable, Identifiable, Sendable {
 
 /// The whole chat as the model sees it. It leaves out turns without a complete answer.
 func chatMessages(_ turns: [ChatTurn], asking: ChatTurn, languages: [String]) -> [ModelRequest.Message] {
-    [.init(role: "system", content: chatPrompt(languages: languages))]
+    [.init(role: "system", content: chatPrompt(languages: languages, instructions: asking.options?.instructions))]
         + turns.filter { $0.state == .done }.flatMap {
             [.init(role: "user", content: $0.message), .init(role: "assistant", content: $0.answer)]
         } + [.init(role: "user", content: asking.message)]
