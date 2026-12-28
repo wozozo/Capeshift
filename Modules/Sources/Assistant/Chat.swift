@@ -70,6 +70,9 @@ struct ChatTurn: Codable, Equatable, Identifiable, Sendable {
     /// What the model did with tools, in order. Nil if it used none.
     var steps: [ChatStep]?
 
+    /// Whether the model works without a sign of it in the text or in the row of a tool.
+    var isThinking: Bool { state == .running && (steps?.last?.isFinished ?? answer.isEmpty) }
+
     /// The pages that searches found, each one once.
     var sources: [(title: String, url: URL)] {
         var seen = Set<String>()

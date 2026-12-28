@@ -38,6 +38,12 @@ enum AnswerKey: Equatable {
     }
 }
 
+/// Whether the composer may take the keyboard without interrupting someone who types elsewhere.
+@MainActor func mayTakeKeyboard(from responder: NSResponder?) -> Bool {
+    guard let text = responder as? NSTextView else { return true }
+    return !text.isEditable || text is ComposerField
+}
+
 final class ComposerField: NSTextView {
     /// Returns whether it used the key. Input methods would take digits, so this comes before them.
     var handleKey: ((NSEvent) -> Bool)?

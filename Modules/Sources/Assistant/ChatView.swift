@@ -322,6 +322,7 @@ public struct ChatView: View {
             // A key meant for the next message must not answer the question.
             do { try await Task.sleep(for: .seconds(0.5)) } catch { return }
             answering = question.id
+            if mayTakeKeyboard(from: NSApp.keyWindow?.firstResponder) { library.focusComposer() }
         }
     }
 
@@ -408,9 +409,7 @@ private struct TurnView: View, Equatable {
             if !turn.answer.isEmpty { MessageText(text: actions.render(turn.answer, turn.state != .done, scale)) }
             if turn.state != .running && !turn.sources.isEmpty { SourceList(sources: turn.sources, scale: scale) }
             switch turn.state {
-            case .running:
-                // The row of a tool shows that it is still running.
-                if turn.answer.isEmpty && turn.steps?.last?.isFinished != false { ProgressView().controlSize(.small) }
+            case .running: if turn.isThinking { ProgressView().controlSize(.small) }
             case .done:
                 Button("Copy", systemImage: "doc.on.doc") { actions.copy(turn.answer) }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)

@@ -2694,7 +2694,7 @@ final class CapeshiftTests: XCTestCase {
         }
 
         // 検索結果は、会話の残りに収まる長さにする
-        tooled = makeTools(limit: 4000)
+        tooled = makeTools(limit: 7000)
         await tooled.refreshModels()
         try allowSearch(tooled)
         script = [calling(toSearch, end), answered]
@@ -2703,7 +2703,28 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertTrue(fitted.contains("長"))
         let definitions = try JSONSerialization.data(withJSONObject: XCTUnwrap(requests.last?["tools"]))
         let rest = try XCTUnwrap(requests.last?["messages"] as? [[String: Any]]).compactMap { ($0["content"] as? String)?.count }.reduce(0, +)
-        XCTAssertLessThanOrEqual(rest + definitions.count, 4000)
+        XCTAssertLessThanOrEqual(rest + definitions.count, 7000)
+        // 結果を渡す余地がなければ、料金のかかる検索を送らずに回答させる
+        tooled = makeTools(limit: 13_000)
+        await tooled.refreshModels()
+        try allowSearch(tooled)
+        script = Array(repeating: calling(toSearch, end), count: 5) + [answered]
+        let crowded = try? await tooled.reply(to: turn("質問"), after: [], session: session)
+        XCTAssertEqual(crowded, "結果")
+        XCTAssertLessThan(searchCount, 5)
+        XCTAssertEqual(try results().last, "No room for more results. Answer with what you have.")
+
+        // ツールの後に次の文字を待つ間も、進行中と分かる
+        var thinking = turn("質問")
+        XCTAssertTrue(thinking.isThinking)
+        thinking.answer = "調べます"
+        XCTAssertFalse(thinking.isThinking)
+        thinking.steps = [ChatStep(id: UUID(), kind: ChatStep.search, text: "x")]
+        XCTAssertFalse(thinking.isThinking)  // 検索の行が示す
+        thinking.steps?[0].sources = []
+        XCTAssertTrue(thinking.isThinking)
+        thinking.state = .done
+        XCTAssertFalse(thinking.isThinking)
 
         // 答えを待つ質問は、会話ごとに持つ
         tooled = makeTools()
@@ -2840,6 +2861,12 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertFalse(live.hasMarkedText())
         XCTAssertEqual(typed, "")
 
+        // 質問が出たら入力欄がキーを受け取る。ほかの欄に入力している間は奪わない
+        let shownText = NSTextView(), otherField = NSTextView()
+        shownText.isEditable = false
+        for (responder, expected) in [(nil, true), (shownText, true), (live, true), (otherField, false)] as [(NSResponder?, Bool)] {
+            XCTAssertEqual(mayTakeKeyboard(from: responder), expected)
+        }
         // 質問に答えるキーは、入力方法より先に受け取る。変換中かどうかも伝える
         var pressed = [AnswerKey](), composes = false
         host.rootView = Composer(

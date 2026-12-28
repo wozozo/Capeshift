@@ -33,7 +33,9 @@ struct StepRow: View {
             Image(systemName: icon).frame(width: 18 * scale).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(title + step.text).lineLimit(1).truncationMode(.tail).help(step.text)
+                    Text(title + step.text).help(step.text)
+                        // The card with the whole question is gone once it is answered.
+                        .lineLimit(step.kind == ChatStep.question ? nil : 1)
                     if busy { ProgressView().controlSize(.mini) }
                 }
                 result()

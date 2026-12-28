@@ -11,6 +11,9 @@ struct ChatQuestion: Equatable, Identifiable, Sendable {
 /// Runs the tools that the model calls during one answer, and keeps what they did.
 @MainActor final class ChatToolRun {
     static let maxSearches = 5
+    /// Enough for the titles and addresses of all results, and for what the model writes after them.
+    private static let minRoom = 3000
+    private static let reserve = 1000
 
     private(set) var steps = [ChatStep]()
     private let tools: [ChatTool]
@@ -50,13 +53,15 @@ struct ChatQuestion: Equatable, Identifiable, Sendable {
         guard problem != nil || searches < Self.maxSearches else {
             return "Search limit reached. Answer with what you have."
         }
+        // The search would cost money, and the answer would fail anyway.
+        guard room >= Self.minRoom else { return "No room for more results. Answer with what you have." }
         let index = add(ChatStep(id: UUID(), kind: ChatStep.search, text: query))
         do {
             if let problem { throw problem }
             searches += 1
             let results = try await search(query)
             update(index) { $0.sources = results.map { ChatSource(title: $0.title, url: $0.url) } }
-            return ChatSearch.text(results, limit: room)
+            return ChatSearch.text(results, limit: room - Self.reserve)
         } catch let failure as ChatSearch.Problem {
             if failure.isFinal { problem = failure }
             update(index) { $0.problem = failure.message }

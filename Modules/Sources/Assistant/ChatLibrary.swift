@@ -51,8 +51,10 @@ import Foundation
 
     func newChat() {
         selected = nil
-        focus += 1
+        focusComposer()
     }
+
+    func focusComposer() { focus += 1 }
 
     func conversation(_ id: UUID?) -> Conversation? { conversations.first { $0.id == id } }
 

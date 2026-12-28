@@ -41,9 +41,9 @@ struct ChatSettings: View {
                     }
                 }
                 if assistant.preferences.searches {
-                    ChatSetting("Web Search", note: info?.tools == true ? nil : "This model can’t use tools.") {
+                    ChatSetting("Web Search", note: info?.tools == false ? "This model can’t use tools." : nil) {
                         Toggle("Let the model search", isOn: search).toggleStyle(.switch).controlSize(.small)
-                            .disabled(info?.tools != true)
+                            .disabled(info?.tools == false)
                     }
                 }
                 ChatSetting("Additional Instructions") { instructions }
