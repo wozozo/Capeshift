@@ -6,6 +6,9 @@ public struct ChatView: View {
     @ObservedObject private var assistant: Assistant
     private let actions: Actions
     @State private var deleting: Conversation?
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var query = ""
+    @State private var choosing = false
 
     struct Actions {
         /// Applies the Markdown of an answer. A partial one is still arriving.
@@ -25,17 +28,16 @@ public struct ChatView: View {
     }
 
     public var body: some View {
-        NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+        NavigationSplitView(columnVisibility: $columns) {
+            sidebar.navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
+                .toolbar { if columns != .detailOnly { ToolbarItem { newChat } } }
         } detail: {
             detail
-                .navigationTitle(library.conversation(library.selected)?.title ?? "New Chat")
+                .navigationTitle(title)
                 .toolbar {
-                    ToolbarItem(placement: .navigation) {
-                        Button("New Chat", systemImage: "square.and.pencil", action: library.newChat)
-                            .keyboardShortcut("n").help("New Chat (⌘N)")
-                    }
-                    ToolbarItem(placement: .primaryAction) { modelMenu }
+                    if columns == .detailOnly { ToolbarItem(placement: .navigation) { newChat } }
+                    heading
+                    ToolbarItem(placement: .primaryAction) { reasoning }
                 }
         }
         .frame(minWidth: 640, minHeight: 420)
@@ -48,32 +50,78 @@ public struct ChatView: View {
         } message: { _ in Text("This can’t be undone.") }
     }
 
+    private var title: String { library.conversation(library.selected)?.title ?? "New Chat" }
+
+    private var newChat: some View {
+        Button("New Chat", systemImage: "square.and.pencil", action: library.newChat)
+            .keyboardShortcut("n").help("New Chat (⌘N)")
+    }
+
     private var sidebar: some View {
-        List(selection: $library.selected) {
-            ForEach(library.conversations) { chat in
-                HStack {
-                    Text(chat.title).lineLimit(1)
-                    Spacer()
-                    if library.running.contains(chat.id) { ProgressView().controlSize(.small) }
+        let sections = chatSections(library.conversations.filter { $0.matches(query) })
+        return List(selection: $library.selected) {
+            ForEach(sections, id: \.title) { section in
+                Section(section.title) {
+                    ForEach(section.chats) { chat in
+                        HStack {
+                            Text(chat.title).lineLimit(1)
+                            Spacer()
+                            if library.running.contains(chat.id) { ProgressView().controlSize(.small) }
+                        }
+                        .tag(Optional(chat.id))
+                        .contextMenu { Button("Delete Chat…", role: .destructive) { deleting = chat } }
+                    }
                 }
-                .tag(Optional(chat.id))
-                .contextMenu { Button("Delete Chat…", role: .destructive) { deleting = chat } }
             }
         }
+        .searchable(text: $query, placement: .sidebar, prompt: "Search chats")
         .onDeleteCommand { deleting = library.conversation(library.selected) }
         .overlay {
-            if library.conversations.isEmpty { Text("No Chats").foregroundStyle(.secondary) }
+            if library.conversations.isEmpty {
+                Text("No Chats").foregroundStyle(.secondary)
+            } else if sections.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
         }
     }
 
-    private var modelMenu: some View {
-        let choice = model
-        return Menu {
-            ModelOptions(choice: choice, standard: nil, models: assistant.catalog).pickerStyle(.inline)
-        } label: {
-            Text(choice.wrappedValue?.summary ?? "Model")
+    /// The title with the model below it, where the window’s title would be. The window keeps its own for the Dock.
+    @ToolbarContentBuilder private var heading: some ToolbarContent {
+        let item = ToolbarItem(placement: .navigation) {
+            Button { choosing = true } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.headline).lineLimit(1)
+                    Text(library.model(for: library.selected).name).font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain).help("Change Model").accessibilityHint("Change Model")
+            .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                ChatModelList(
+                    models: assistant.catalog, recent: library.recentModels, current: library.model(for: library.selected),
+                    issue: assistant.catalogIssue
+                ) {
+                    library.choose($0, for: library.selected)
+                    choosing = false
+                }
+            }
         }
-        .help("Model and reasoning for the next message")
+        // The space keeps the other items at the right edge.
+        if #available(macOS 26, *) {
+            item.sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.flexible)
+        } else {
+            item
+            ToolbarItem { Spacer() }
+        }
+    }
+
+    private var reasoning: some View {
+        Menu("Reasoning", systemImage: "slider.horizontal.3") {
+            ReasoningPicker(choice: model, models: assistant.catalog).pickerStyle(.inline)
+        }
+        .menuIndicator(.hidden).help("Reasoning")
     }
 
     private var model: Binding<ModelChoice?> {
@@ -131,18 +179,18 @@ public struct ChatView: View {
                 HStack {
                     Label(issue, systemImage: "exclamationmark.triangle").textSelection(.enabled)
                     if (try? assistant.hasKey()) != true { Button("Open Settings", action: actions.settings) }
-                }.font(.callout)
+                }
+                .font(.callout).padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: .rect(cornerRadius: 10))
             }
             HStack(alignment: .bottom, spacing: 8) {
                 Composer(text: draft, focus: library.focus, send: library.send)
                     .overlay(alignment: .topLeading) {
                         if draft.wrappedValue.isEmpty {
-                            Text("Message").foregroundStyle(.tertiary).padding(.leading, 9).padding(.top, 7)
+                            Text("Ask anything…").foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 7)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
-                    .background(.background, in: .rect(cornerRadius: 8))
-                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
                 if running, let id = library.selected {
                     Button("Stop", systemImage: "stop.circle.fill") { library.stop(id) }
                         .keyboardShortcut(".").help("Stop (⌘.)").modifier(ComposerButton())
@@ -152,19 +200,28 @@ public struct ChatView: View {
                         .help("Send (↩)").modifier(ComposerButton())
                 }
             }
-            if let note = retentionNote(assistant.catalog?.first { $0.id == model.wrappedValue?.id }) {
-                Text(note).font(.caption).foregroundStyle(.secondary)
-            }
+            .padding(.leading, 10).padding(.trailing, 8).padding(.vertical, 5)
+            .modifier(ComposerShape())
         }
-        .frame(maxWidth: 720).frame(maxWidth: .infinity)
-        .padding(.horizontal, 24).padding(.vertical, 12)
-        .background(.bar)
+        .padding(.horizontal, 12).padding(.bottom, 12)
     }
 }
 
 private struct ComposerButton: ViewModifier {
     func body(content: Content) -> some View {
         content.labelStyle(.iconOnly).buttonStyle(.borderless).font(.system(size: 22)).frame(height: 30)
+    }
+}
+
+/// A capsule for one line, which keeps its corners as it grows. It floats above the messages.
+private struct ComposerShape: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20)
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape).overlay { shape.strokeBorder(.separator) }
+        }
     }
 }
 

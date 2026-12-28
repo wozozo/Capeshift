@@ -2113,6 +2113,31 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(Array(context.dropFirst(2)), ["## 要約", "詳しく"])
         XCTAssertEqual(chat(continued.id)?.turns.last?.model, model)
 
+        // 履歴は日付で区切る
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        func day(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)))
+        }
+        let days = try [
+            day(2027, 1, 11, 9), day(2027, 1, 10, 0), day(2027, 1, 9), day(2027, 1, 4), day(2027, 1, 3), day(2026, 12, 31),
+            day(2026, 12, 1),
+        ]
+        let listed = days.map { Conversation(turns: [turn("質問", "Answer", .done, at: $0.timeIntervalSince1970)]) }
+        let sections = try chatSections(listed, now: day(2027, 1, 11, 10), calendar: calendar)
+        XCTAssertEqual(sections.map(\.title), ["Recent", "Yesterday", "Last Week", "January", "December 2026"])
+        XCTAssertEqual(sections.map(\.chats.count), [1, 1, 2, 1, 2])
+        XCTAssertEqual(sections.flatMap(\.chats), listed)
+        // 時計が進んだMacの会話も、最近のものとして出す
+        XCTAssertEqual(try chatSections(listed, now: day(2027, 1, 10, 10), calendar: calendar).first?.chats.count, 2)
+        // 題名と本文を、大文字と小文字を区別せずに探す
+        XCTAssertTrue(listed[0].matches("answer"))
+        XCTAssertTrue(listed[0].matches(" 質問 "))
+        XCTAssertTrue(listed[0].matches(" "))
+        XCTAssertFalse(listed[0].matches("ない"))
+        XCTAssertEqual(library.recentModels.map(\.id).first, "small")
+        XCTAssertEqual(Set(library.recentModels.map(\.id)).count, library.recentModels.count)
+
         // 変換を確定する↩では送信しない
         let enter = #selector(NSResponder.insertNewline(_:))
         for (command, shift, composing, expected) in [

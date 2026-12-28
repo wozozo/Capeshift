@@ -21,8 +21,8 @@ struct ModelPicker: View {
     }
 }
 
-/// The two pickers for a model and its reasoning, for a form or a menu.
-struct ModelOptions: View {
+/// The two pickers for a model and its reasoning.
+private struct ModelOptions: View {
     @Binding var choice: ModelChoice?
     let standard: ModelChoice?
     let models: [ModelInfo]?
@@ -42,21 +42,10 @@ struct ModelOptions: View {
                     .tag(Optional(model.id))
             }
         }
-        if let choice {
-            Picker("Reasoning", selection: effort) {
-                Text(effortName(nil)).tag(String?.none)
-                ForEach(efforts(of: choice), id: \.self) { Text(effortName($0)).tag(Optional($0)) }
-            }
-        }
+        if choice != nil { ReasoningPicker(choice: $choice, models: models) }
     }
 
     fileprivate func info(_ choice: ModelChoice) -> ModelInfo? { models?.first { $0.id == choice.id } }
-
-    private func efforts(of choice: ModelChoice) -> [String] {
-        let known = info(choice)?.efforts ?? []
-        guard let saved = choice.effort, !known.contains(saved) else { return known }
-        return known + [saved]
-    }
 
     private var model: Binding<String?> {
         Binding(
@@ -66,6 +55,27 @@ struct ModelOptions: View {
                 let effort = (choice ?? standard)?.effort
                 choice = models?.first { $0.id == id }?.choice(keeping: effort)
             })
+    }
+}
+
+/// How much the chosen model thinks. Shows nothing without a choice.
+struct ReasoningPicker: View {
+    @Binding var choice: ModelChoice?
+    let models: [ModelInfo]?
+
+    var body: some View {
+        if let choice {
+            Picker("Reasoning", selection: effort) {
+                Text(effortName(nil)).tag(String?.none)
+                ForEach(efforts(of: choice), id: \.self) { Text(effortName($0)).tag(Optional($0)) }
+            }
+        }
+    }
+
+    private func efforts(of choice: ModelChoice) -> [String] {
+        let known = models?.first { $0.id == choice.id }?.efforts ?? []
+        guard let saved = choice.effort, !known.contains(saved) else { return known }
+        return known + [saved]
     }
 
     private var effort: Binding<String?> {

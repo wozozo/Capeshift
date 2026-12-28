@@ -48,6 +48,16 @@ import Foundation
         choices[id] ?? conversation(id)?.turns.last?.model ?? assistant.preferences.defaultModel
     }
 
+    /// The last three models that chats used.
+    var recentModels: [ModelChoice] {
+        var result = [ModelChoice]()
+        for turn in conversations.lazy.flatMap({ $0.turns.reversed() }) where !result.contains(where: { $0.id == turn.model.id }) {
+            result.append(turn.model)
+            if result.count == 3 { break }
+        }
+        return result
+    }
+
     func choose(_ model: ModelChoice, for id: UUID?) { choices[id] = model }
 
     /// Sends the draft of the selected chat. It stays if it can’t be sent.

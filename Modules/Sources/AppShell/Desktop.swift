@@ -154,6 +154,8 @@ private final class RecognitionPanel: NSPanel {
             backing: .buffered, defer: false)
         window.hidesOnDeactivate = false
         window.title = "AI Chat"
+        // The content shows the title with the model.
+        window.titleVisibility = .hidden
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 640, height: 420)

@@ -155,6 +155,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - AI Chat opens a normal window that stays open behind other apps. It shows the last chat used, or a new one. Capeshift is in the Dock and in ⌘Tab while the chats or the settings are open. Closing the window doesn't stop an answer.
 - Return sends, ⇧Return adds a line, ⌘N starts a new chat, and ⌘. stops the answer. Return that confirms a conversion, such as from kana to kanji, doesn't send.
 - Each question sends the whole chat, so that the model knows what was said. Turns without a complete answer are left out. If the chat is longer than the model accepts, counting a character as a token, nothing is sent and old messages are never dropped silently. If the limit isn't known, it is 200,000 characters.
+- The sidebar groups chats by when they were last used, and its search covers titles and messages. Clicking the title opens a searchable list of models with the ones used last at the top.
 - The model can change within a chat, from the next message on. New chats start with the default model.
 - Each chat has one answer at a time; different chats can have theirs at once. If an answer fails, is cut off, or is stopped, what arrived stays with the reason. Try Again replaces only that turn. Nothing is sent again automatically.
 - The question is saved before it is sent, and the answer once it ends. A complete turn never changes. A chat that can't be read isn't listed, overwritten, or deleted.

@@ -89,3 +89,43 @@ private func firstLine(_ text: String) -> String {
     let lines = text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
     return (lines.first { !$0.isEmpty } ?? "").replacing(#/^#{1,6}\s+/#, with: "").replacing("**", with: "")
 }
+
+extension Conversation {
+    /// Whether the title or a message contains the text.
+    func matches(_ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || title.localizedStandardContains(query)
+            || turns.contains { $0.text.localizedStandardContains(query) || $0.answer.localizedStandardContains(query) }
+    }
+}
+
+/// Groups chats that are sorted from new to old by when they were last used.
+func chatSections(
+    _ chats: [Conversation], now: Date = .now, calendar: Calendar = .current
+) -> [(title: String, chats: [Conversation])] {
+    var result = [(title: String, chats: [Conversation])]()
+    for chat in chats {
+        let title = sectionTitle(chat.updated, now: now, calendar: calendar)
+        if result.last?.title == title {
+            result[result.count - 1].chats.append(chat)
+        } else {
+            result.append((title, [chat]))
+        }
+    }
+    return result
+}
+
+private func sectionTitle(_ date: Date, now: Date, calendar: Calendar) -> String {
+    let days = calendar.dateComponents(
+        [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+    switch days {
+    case ...0: return "Recent"
+    case 1: return "Yesterday"
+    case 2...7: return "Last Week"
+    default:
+        var format = Date.FormatStyle(locale: Locale(identifier: "en_US"), calendar: calendar, timeZone: calendar.timeZone)
+            .month(.wide)
+        if !calendar.isDate(date, equalTo: now, toGranularity: .year) { format = format.year() }
+        return date.formatted(format)
+    }
+}
