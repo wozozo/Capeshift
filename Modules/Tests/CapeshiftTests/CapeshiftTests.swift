@@ -84,6 +84,46 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertNil(history.original(1))
     }
 
+    func testAppIndex() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        for path in [
+            "Applications/A.app/Contents/Nested.app", "Applications/Utilities/B.app", "Applications/Capeshift.app",
+            "Cellar/tool/1.0/Tool.app", "Cellar/tool/1.0/libexec/Helper.app", "opt", "Links",
+            "opt/copy/A.app", "opt/py@1/IDLE.app", "opt/py@2/IDLE.app",
+        ] {
+            try fm.createDirectory(at: root.appending(path: path), withIntermediateDirectories: true)
+        }
+        // Homebrew links a formula under its name and its aliases, and some formulas link into Applications.
+        for (link, target) in [
+            ("opt/tool", "Cellar/tool/1.0"), ("opt/tool@1", "Cellar/tool/1.0"),
+            ("Applications/Tool.app", "Cellar/tool/1.0/Tool.app"), ("Links/A.app", "Applications/A.app"),
+        ] {
+            try fm.createSymbolicLink(at: root.appending(path: link), withDestinationURL: root.appending(path: target))
+        }
+        // 別のファイルでも、Bundle ID が同じなら同じアプリ
+        for (path, id) in [
+            ("Applications/A.app/Contents", "a"), ("opt/copy/A.app/Contents", "a"), ("opt/py@1/IDLE.app/Contents", "idle"),
+            ("opt/py@2/IDLE.app/Contents", "idle"),
+        ] {
+            let folder = root.appending(path: path)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(
+                fromPropertyList: ["CFBundleIdentifier": id], format: .xml, options: 0
+            ).write(to: folder.appending(path: "Info.plist"))
+        }
+        func names(_ roots: [String]) -> [String] {
+            findApps(in: roots.map { root.path + "/" + $0 }, homebrew: [root.path + "/opt", root.path + "/missing"])
+                .map { $0.path.components(separatedBy: root.lastPathComponent + "/")[1] }.sorted()
+        }
+        XCTAssertEqual(names([]), ["opt/copy/A.app", "opt/py@1/IDLE.app", "opt/tool/Tool.app"])
+        // キーや設定はパスで保存されるので、通常のフォルダではリンクも実体も残す
+        XCTAssertEqual(
+            names(["Applications", "Links"]),
+            ["Applications/A.app", "Applications/Tool.app", "Applications/Utilities/B.app", "Links/A.app", "opt/py@1/IDLE.app"])
+    }
+
     @MainActor func testWebSearch() throws {
         let launcher = Launcher()
         let commands = [Descriptor("local", "Capture Area", "viewfinder")]

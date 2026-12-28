@@ -96,28 +96,21 @@ public enum WebSearch: String, CaseIterable, Codable, Sendable {
     public func refresh() async {
         apps = await Task.detached(priority: .utility) {
             let fm = FileManager.default
-            let roots = [
-                "/Applications", "/System/Applications", fm.homeDirectoryForCurrentUser.path + "/Applications",
-            ]
-            var urls = [URL]()
+            let urls = findApps(
+                in: [
+                    "/Applications", "/System/Applications", fm.homeDirectoryForCurrentUser.path + "/Applications",
+                    "/System/Library/CoreServices/Applications",
+                    // Safari is here. /Applications has only a hidden link to it.
+                    "/System/Cryptexes/App/System/Applications",
+                ], homebrew: ["/opt/homebrew/opt", "/usr/local/opt"])
             let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
-            if fm.fileExists(atPath: finder.path) { urls.append(finder) }
-            for root in roots {
-                guard
-                    let files = fm.enumerator(
-                        at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil,
-                        options: [.skipsHiddenFiles, .skipsPackageDescendants])
-                else { continue }
-                while let url = files.nextObject() as? URL {
-                    guard url.pathExtension == "app", url.lastPathComponent != "Capeshift.app" else { continue }
-                    urls.append(url)
-                }
-            }
-            let result = urls.map { url in
+            let result = ([finder] + urls).map { url in
                 let title = fm.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
                 let name = url.deletingPathExtension().lastPathComponent
                 return Candidate(
-                    Descriptor("app.open", title, "app", aliases: [name], input: .app), value: .app(url))
+                    Descriptor(
+                        "app.open", title, "app", aliases: [name, localizedName(of: url)].compactMap { $0 },
+                        input: .app), value: .app(url))
             }
             return result.sorted { $0.info.title.localizedStandardCompare($1.info.title) == .orderedAscending }
         }.value
@@ -170,6 +163,41 @@ public enum WebSearch: String, CaseIterable, Codable, Sendable {
         }
         return results
     }
+}
+
+/// Homebrew formulas keep their apps at the top of `opt/<formula>`, a link that stays the same across upgrades. One is
+/// added only if the same app isn’t there yet, so that a second copy or version doesn’t compete with it.
+func findApps(in roots: [String], homebrew: [String]) -> [URL] {
+    let fm = FileManager.default
+    func isApp(_ url: URL) -> Bool { url.pathExtension == "app" && url.lastPathComponent != "Capeshift.app" }
+    var apps = [URL]()
+    for root in roots {
+        guard
+            let files = fm.enumerator(
+                at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        else { continue }
+        while let url = files.nextObject() as? URL { if isApp(url) { apps.append(url) } }
+    }
+    func identity(_ url: URL) -> String { Bundle(url: url)?.bundleIdentifier ?? url.resolvingSymlinksInPath().path }
+    var seen = Set(apps.map(identity))
+    for root in homebrew {
+        for formula in ((try? fm.contentsOfDirectory(atPath: root)) ?? []).sorted() {
+            let folder = root + "/" + formula
+            apps += ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).map {
+                URL(fileURLWithPath: folder + "/" + $0)
+            }.filter { isApp($0) && seen.insert(identity($0)).inserted }
+        }
+    }
+    return apps
+}
+
+/// The name that Finder shows. `FileManager.displayName` uses Capeshift's own language, which is always English.
+private func localizedName(of url: URL) -> String? {
+    guard let item = MDItemCreateWithURL(nil, url as CFURL),
+        let name = MDItemCopyAttribute(item, kMDItemDisplayName) as? String
+    else { return nil }
+    return name.replacingOccurrences(of: ".app", with: "")
 }
 
 func match(_ key: String, _ name: String) -> Int {
