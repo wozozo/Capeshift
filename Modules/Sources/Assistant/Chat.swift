@@ -42,3 +42,50 @@ func chatMessages(_ turns: [ChatTurn], asking: ChatTurn, languages: [String]) ->
             [.init(role: "user", content: $0.message), .init(role: "assistant", content: $0.answer)]
         } + [.init(role: "user", content: asking.message)]
 }
+
+public struct Conversation: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    /// Oldest first.
+    private(set) var turns: [ChatTurn]
+
+    init(id: UUID = UUID(), turns: [ChatTurn]) {
+        self.id = id
+        self.turns = []
+        add(turns)
+    }
+
+    var updated: Date { turns.last?.date ?? .distantPast }
+
+    /// Named after the first question, or after the command and what it answered.
+    var title: String {
+        guard let first = turns.first else { return "New Chat" }
+        let start = firstLine(first.command == nil ? first.text : first.answer)
+        let title = first.command.map { start.isEmpty ? $0 : "\($0): \(start)" } ?? start
+        return String(title.prefix(60))
+    }
+
+    /// Adds turns from another Mac. A complete one takes the place of an incomplete one with the same ID.
+    mutating func add(_ incoming: [ChatTurn]) {
+        for turn in incoming {
+            if let index = turns.firstIndex(where: { $0.id == turn.id }) {
+                if turns[index].state != .done { turns[index] = turn }
+            } else {
+                turns.append(turn)
+            }
+        }
+        // Every Mac shows the same order.
+        turns.sort { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+    }
+
+    /// Changes a turn that isn’t done yet.
+    mutating func update(_ id: UUID, _ change: (inout ChatTurn) -> Void) {
+        guard let index = turns.firstIndex(where: { $0.id == id && $0.state != .done }) else { return }
+        change(&turns[index])
+    }
+}
+
+/// The first line with text, without Markdown.
+private func firstLine(_ text: String) -> String {
+    let lines = text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
+    return (lines.first { !$0.isEmpty } ?? "").replacing(#/^#{1,6}\s+/#, with: "").replacing("**", with: "")
+}

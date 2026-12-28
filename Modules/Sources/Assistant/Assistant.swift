@@ -206,17 +206,33 @@ public struct AssistantAnswer: Equatable, Sendable {
         return command.output == .replace ? reply.keepingWhitespace() : reply
     }
 
+    /// Throws if the question can’t be sent, so that the user can change it first.
+    func checkReply(to asking: ChatTurn, after turns: [ChatTurn]) throws {
+        _ = try savedKey()
+        _ = try messages(asking, after: turns)
+    }
+
     /// Answers the last question of a chat, given the turns before it.
     func reply(
         to asking: ChatTurn, after turns: [ChatTurn], session: UUID, partial: Partial = { _ in }
     ) async throws -> String {
+        try await complete(
+            messages(asking, after: turns), session: session, model: asking.model, partial: partial)
+    }
+
+    private func messages(_ asking: ChatTurn, after turns: [ChatTurn]) throws -> [ModelRequest.Message] {
         let messages = chatMessages(turns, asking: asking, languages: Locale.preferredLanguages)
         // Leaving out old messages would change the answers without a word.
         guard messages.reduce(0, { $0 + $1.content.count }) <= limit(of: asking.model) else {
             throw Failure.message(
                 "This chat is too long for \(asking.model.name). Start a new chat or choose another model.")
         }
-        return try await complete(messages, session: session, model: asking.model, partial: partial)
+        return messages
+    }
+
+    private func savedKey() throws -> String {
+        guard let key = try key.read() else { throw Failure.message("Enter your OpenCode Go API key in Settings.") }
+        return key
     }
 
     /// How many characters a chat can have. Counts each one as a token, which is more than most text needs.
@@ -254,7 +270,7 @@ public struct AssistantAnswer: Equatable, Sendable {
     private func complete(
         _ messages: [ModelRequest.Message], session: UUID, model: ModelChoice, partial: Partial
     ) async throws -> String {
-        guard let key = try key.read() else { throw Failure.message("Enter your OpenCode Go API key in Settings.") }
+        let key = try savedKey()
         do {
             let (lines, status) = try await send(
                 ModelRequest.make(messages, session: session, key: key, model: model))

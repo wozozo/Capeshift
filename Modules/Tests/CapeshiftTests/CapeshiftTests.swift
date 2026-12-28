@@ -1844,17 +1844,23 @@ final class CapeshiftTests: XCTestCase {
     }
 
     @MainActor func testChat() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
         let model = ModelChoice(id: "small", name: "Small", effort: "low")
         var sent = [URLRequest]()
-        var bodies = [delta("答え", #""stop""#)]
+        var key: String? = "k"
+        /// The responses that a test completes by hand.
+        var open = [AsyncThrowingStream<String, Error>.Continuation]()
+        var manual = false
         let assistant = Assistant(
-            AssistantPreferences(), issue: nil, key: APIKey(read: { "k" }, write: { _ in }),
+            AssistantPreferences(), issue: nil, key: APIKey(read: { key }, write: { _ in }),
             send: { request in
                 if request.httpMethod == "GET" {
                     return (lines(#"{"data":[{"id":"small","name":"Small","type":"chat","limit":{"context":2000}}]}"#), 200)
                 }
                 sent.append(request)
-                return (lines(bodies.count > 1 ? bodies.removeFirst() : bodies[0]), 200)
+                return (manual ? AsyncThrowingStream { open.append($0) } : lines(delta("答え", #""stop""#)), 200)
             }, save: { _ in })
         func messages(_ request: URLRequest?) throws -> [[String: String]] {
             let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any]
@@ -1897,6 +1903,179 @@ final class CapeshiftTests: XCTestCase {
                 .message("This chat is too long for Small. Start a new chat or choose another model."))
         }
         XCTAssertEqual(sent.count, 2)
+
+        // 題名
+        func title(_ text: String, command: String? = nil, _ answer: String = "") -> String {
+            var item = turn(text, answer)
+            item.command = command
+            return Conversation(id: UUID(), turns: [item]).title
+        }
+        XCTAssertEqual(title("\n 日程の相談 \n続き"), "日程の相談")
+        XCTAssertEqual(title("x", command: "Summarize Page", "\n## **見出し**\n本文"), "Summarize Page: 見出し")
+        XCTAssertEqual(title(String(repeating: "あ", count: 61)).count, 60)
+
+        func until(_ condition: () -> Bool, line: UInt = #line) async throws {
+            for _ in 0..<1000 where !condition() { try await Task.sleep(for: .milliseconds(1)) }
+            XCTAssertTrue(condition(), line: line)
+        }
+        let folder = root.appending(path: "Chats")
+        let files = ChatFiles(directory: folder)
+        let library = ChatLibrary(assistant, files: files)
+        var changes = 0
+        library.changed = { changes += 1 }
+        func ask(_ text: String, in id: UUID?) {
+            library.selected = id
+            library.drafts[id] = text
+            library.send()
+        }
+        func chat(_ id: UUID?) -> Conversation? { library.conversations.first { $0.id == id } }
+
+        // 空白だけの下書きは送らない。キーがなければ下書きを残す
+        ask(" \n", in: nil)
+        XCTAssertEqual(library.conversations, [])
+        key = nil
+        ask("質問1", in: nil)
+        XCTAssertEqual(library.issue, "Enter your OpenCode Go API key in Settings.")
+        XCTAssertEqual(library.drafts[nil], "質問1")
+        XCTAssertFalse(manager.fileExists(atPath: folder.path))
+        key = "k"
+
+        // 二つの会話を同時に進めても、回答も下書きも混ざらない
+        manual = true
+        library.choose(model, for: nil)
+        ask("質問1", in: nil)
+        let one = try XCTUnwrap(library.selected)
+        XCTAssertNil(library.issue)
+        XCTAssertEqual(library.model(for: one), model)
+        XCTAssertEqual(library.model(for: nil), .standard)
+        XCTAssertEqual(library.drafts[nil] ?? "", "")
+        library.drafts[one] = "書きかけ"
+        library.send()  // 回答中は送らない
+        XCTAssertEqual(library.drafts[one], "書きかけ")
+        ask("質問2", in: nil)
+        let two = try XCTUnwrap(library.selected)
+        try await until { open.count == 2 }
+        XCTAssertEqual(library.running, [one, two])
+        open[1].yield(delta("二"))
+        open[0].yield(delta("一"))
+        try await until { chat(one)?.turns[0].answer == "一" && chat(two)?.turns[0].answer == "二" }
+        XCTAssertEqual(changes, 0)
+        // 途中で終わったと分かるように読み直す
+        let interrupted = try files.load().conversations.first { $0.id == one }
+        XCTAssertEqual(interrupted?.turns[0].state, .failed)
+        XCTAssertEqual(interrupted?.turns[0].problem, "Capeshift quit before the answer was complete.")
+        open[0].yield(delta("つ", #""stop""#))
+        open[0].finish()
+        try await until { library.running == [two] }
+        XCTAssertEqual(chat(one)?.turns[0].answer, "一つ")
+        XCTAssertEqual(chat(one)?.turns[0].state, .done)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(library.drafts[one], "書きかけ")
+
+        // 失敗したら届いた分と理由を残し、頼まれるまで送り直さない
+        open[1].finish(throwing: Failure.message("Overloaded."))
+        try await until { library.running.isEmpty }
+        let failed = try XCTUnwrap(chat(two)?.turns[0])
+        XCTAssertEqual([failed.answer, failed.problem], ["二", "Overloaded."])
+        XCTAssertEqual(failed.state, .failed)
+        XCTAssertEqual(open.count, 2)
+        XCTAssertEqual(changes, 1)
+        library.choose(model, for: two)
+        library.retry(two)
+        try await until { open.count == 3 }
+        XCTAssertEqual(chat(two)?.turns.map(\.id), [failed.id])
+        XCTAssertEqual(chat(two)?.turns[0].model, model)
+        XCTAssertEqual(chat(two)?.turns[0].answer, "")
+        open[2].yield(delta("途中"))
+        try await until { chat(two)?.turns[0].answer == "途中" }
+        library.stop(two)
+        try await until { library.running.isEmpty }
+        XCTAssertEqual(chat(two)?.turns[0].state, .stopped)
+        XCTAssertEqual(chat(two)?.turns[0].answer, "途中")
+        XCTAssertEqual(try files.load().conversations.first { $0.id == two }, chat(two))
+
+        // 他のMacの時計が進んでいても、次の質問は最後に並ぶ
+        manual = false
+        var ahead = Conversation(id: UUID(), turns: [turn("未来", "回答", .done, at: Date.now.timeIntervalSince1970 + 3600)])
+        let earlier = turn("先", "回答", .done, at: 1)
+        ahead.add([earlier, earlier])
+        XCTAssertEqual(ahead.turns.map(\.text), ["先", "未来"])
+        try files.save(ahead)
+        let reopened = ChatLibrary(assistant, files: files)
+        XCTAssertEqual(reopened.conversations.first, ahead)
+        XCTAssertEqual(reopened.conversations.count, 3)
+        reopened.selected = ahead.id
+        reopened.drafts[ahead.id] = "続き"
+        reopened.send()
+        try await until { reopened.running.isEmpty }
+        XCTAssertEqual(reopened.conversations.first?.turns.map(\.text), ["先", "未来", "続き"])
+        XCTAssertEqual(reopened.conversations.first?.turns.last?.answer, "答え")
+        XCTAssertEqual(try manager.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int, 0o700)
+        let file = folder.appending(path: ahead.id.uuidString + ".json")
+        XCTAssertEqual(try manager.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
+
+        // 回答中に削除しても、後から届いた文字で復活しない
+        manual = true
+        library.choose(model, for: one)
+        ask("続き", in: one)
+        try await until { open.count == 4 }
+        library.delete(one)
+        XCTAssertNil(library.selected)
+        open[3].yield(delta("遅い", #""stop""#))
+        open[3].finish()
+        try await until { library.running.isEmpty }
+        XCTAssertNil(chat(one))
+        XCTAssertEqual(changes, 2)
+        XCTAssertFalse(manager.fileExists(atPath: folder.appending(path: one.uuidString + ".json").path))
+        XCTAssertEqual(try files.load().deleted, [one])
+
+        // 読めないファイルは一覧に出さず、上書きもしない
+        let broken = UUID(), damaged = Data(#"{"version":2}"#.utf8)
+        let brokenFile = folder.appending(path: broken.uuidString + ".json")
+        try damaged.write(to: brokenFile)
+        XCTAssertEqual(Set(try files.load().conversations.map(\.id)), [two, ahead.id])
+        XCTAssertThrowsError(try files.save(Conversation(id: broken, turns: [first])))
+        XCTAssertEqual(try Data(contentsOf: brokenFile), damaged)
+
+        // 保存できなければ送らず、下書きを残す
+        let before = sent.count
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        ask("保存できない", in: nil)
+        XCTAssertNotNil(library.issue)
+        XCTAssertEqual(library.drafts[nil], "保存できない")
+        XCTAssertNil(library.selected)
+        XCTAssertEqual(sent.count, before)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        library.send()
+        XCTAssertNil(library.issue)
+        try await until { open.count == 5 }
+        // 回答の後に保存できなければ、回答を残して知らせる
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        open[4].yield(delta("回答", #""stop""#))
+        open[4].finish()
+        try await until { library.running.isEmpty }
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertEqual(chat(library.selected)?.turns.last?.answer, "回答")
+        XCTAssertNotNil(library.issue)
+
+        // コマンドの回答から始めた会話は、すぐに保存する
+        manual = false
+        let handed = AssistantAnswer(
+            text: "## 要約", command: "Summarize Page", request: "Summarize this web page.", source: "本文", model: model)
+        let count = sent.count
+        try library.start(from: handed)
+        let continued = try XCTUnwrap(chat(library.selected))
+        XCTAssertEqual(continued.title, "Summarize Page: 要約")
+        XCTAssertEqual(try files.load().conversations.first { $0.id == continued.id }, continued)
+        XCTAssertEqual(sent.count, count)
+        // 続きの質問は、同じモデルに元の文章と要約を渡す
+        ask("詳しく", in: continued.id)
+        try await until { library.running.isEmpty }
+        XCTAssertEqual(sent.count, count + 1)
+        let context = try messages(sent.last).compactMap { $0["content"] }
+        XCTAssertTrue(context[1].contains("本文"))
+        XCTAssertEqual(Array(context.dropFirst(2)), ["## 要約", "詳しく"])
+        XCTAssertEqual(chat(continued.id)?.turns.last?.model, model)
     }
 
     @MainActor func testBrowserPages() async throws {
