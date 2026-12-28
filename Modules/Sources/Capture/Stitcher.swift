@@ -67,8 +67,36 @@ struct Stitcher: Sendable {
         return height == limit ? .full : height > before ? .added : .unchanged
     }
 
+    /// The result so far, made smaller to fit `size`.
+    func preview(fitting size: CGSize) throws -> CGImage {
+        guard height > 0 else { throw Failure.invalid }
+        let ratio = min(1, size.width / CGFloat(width), size.height / CGFloat(height))
+        let small = CGSize(
+            width: max(1, (CGFloat(width) * ratio).rounded()), height: max(1, (CGFloat(height) * ratio).rounded()))
+        // Reads the pixels in place, since copying a tall image each time would slow the capture down.
+        return try pixels.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress,
+                let provider = CGDataProvider(
+                    dataInfo: nil, data: base, size: buffer.count, releaseData: { _, _, _ in }),
+                let context = CGContext(
+                    data: nil, width: Int(small.width), height: Int(small.height), bitsPerComponent: 8,
+                    bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw Failure.invalid }
+            context.interpolationQuality = .medium
+            context.draw(try image(from: provider), in: CGRect(origin: .zero, size: small))
+            guard let result = context.makeImage() else { throw Failure.invalid }
+            return result
+        }
+    }
+
     func image() throws -> CGImage {
-        guard height > 0, let provider = CGDataProvider(data: Data(pixels) as CFData),
+        guard height > 0, let provider = CGDataProvider(data: Data(pixels) as CFData) else { throw Failure.invalid }
+        return try image(from: provider)
+    }
+
+    private func image(from provider: CGDataProvider) throws -> CGImage {
+        guard
             let result = CGImage(
                 width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!,

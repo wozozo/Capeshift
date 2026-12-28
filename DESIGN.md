@@ -56,8 +56,7 @@ A command uses the same definition and handler whether it is run from the palett
 
 | Workflow | Order |
 |---|---|
-| `screen.preview` | capture.region → overlay.show |
-| `screen.scroll` | capture.scroll → overlay.show |
+| `screen.preview` | capture.choose → overlay.show |
 | `screen.text` | capture.region → vision.readText → clipboard.writeText |
 | `screen.copy` | capture.region → clipboard.writeImage |
 | `image.edit` | image.annotate → overlay.show |
@@ -95,7 +94,8 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 ### Capture and images
 
 - An area selection stays within one display. Capeshift's own windows are not captured. Starting another capture while one is in progress returns "busy".
-- In a scrolling capture, the user scrolls down and each newly shown part is added below the last one. No Accessibility permission is needed. Return finishes and Esc cancels while the bar has the keyboard; the buttons always work.
+- After the selection, Capture Area asks whether to capture the area as it is (also Return) or while the user scrolls. Until then, dragging again selects another area. Copying text and copying to the clipboard don't ask.
+- In a scrolling capture, the rest of the screen is dimmed and a preview of the image grows next to the area, if there is room. The user scrolls down and each newly shown part is added below the last one. No Accessibility permission is needed. Return finishes and Esc cancels while the bar has the keyboard; the buttons always work.
 - The position is found by comparing rows of pixels, without the 20 pt on the right where a scroll bar may show. If it isn't certain, nothing is added until the user goes back to the last captured part. Screens that are blank or repeat the same rows can't be passed. Content that loads late can stop the capture; going back a little resumes it, and rows shown again are updated.
 - Blank rows below the content are dropped when the user scrolls back up, since scrolling past the end shows them.
 - A scrolling capture stops growing at 30,000 pixels and keeps what it has. A fixed header is kept once. Leave fixed sidebars and footers, and headers that appear only after scrolling, out of the selection; otherwise the capture stops growing.

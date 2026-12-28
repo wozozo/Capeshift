@@ -166,14 +166,8 @@ struct CapeshiftApp: App {
         (
             Descriptor(
                 "screen.preview", "Capture Area", "viewfinder",
-                aliases: ["ss", "screenshot", "capture"], needsScreen: true),
-            ["capture.region", "overlay.show"]
-        ),
-        (
-            Descriptor(
-                "screen.scroll", "Capture Scrolling Area", "arrow.up.and.down.square",
-                aliases: ["scroll", "long screenshot", "full page"], needsScreen: true),
-            ["capture.scroll", "overlay.show"]
+                aliases: ["ss", "screenshot", "capture", "scroll"], needsScreen: true),
+            ["capture.choose", "overlay.show"]
         ),
         (
             Descriptor(
@@ -270,7 +264,7 @@ struct CapeshiftApp: App {
         runtime = Runtime(
             [
                 show, configure, browse, snippets, translation, summary, pageSummary, videoSummary, customCommand,
-                camera.action, camera.scrollAction, recognition, writeText, writeImage,
+                camera.action, camera.choiceAction, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
                 openQuicklink, runAppleShortcut,
             ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions, workflows: workflows

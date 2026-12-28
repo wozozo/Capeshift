@@ -1,28 +1,29 @@
 import SwiftUI
 
-/// The border around a scrolling area and the bar that ends the capture.
+/// Dims the screen around a scrolling area, shows the image so far next to it, and ends the capture.
 @MainActor final class ScrollPanels {
     enum Outcome { case done, cancelled }
 
     /// Set once the user ends the capture.
     private(set) var outcome: Outcome?
-    private let status = ScrollStatus()
+    private var status: ScrollStatus?
     private var panels: [NSPanel] = []
 
     /// Shows the panels around `area`, in screen coordinates.
     func show(around area: CGRect, in screen: CGRect) {
-        let border = NSPanel(
-            contentRect: area.insetBy(dx: -2, dy: -2), styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered, defer: false)
+        let status = ScrollStatus(area: area, screen: screen)
+        self.status = status
+        let shade = NSPanel(
+            contentRect: screen, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // Scrolling reaches the app below.
-        border.ignoresMouseEvents = true
-        border.contentView = NSHostingView(rootView: Rectangle().strokeBorder(Color.accentColor, lineWidth: 2))
+        shade.ignoresMouseEvents = true
+        shade.contentView = NSHostingView(rootView: ScrollShade(status: status))
         let bar = BarPanel(
             contentRect: barFrame(ScrollBar.size, around: area, in: screen),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         bar.end = { [weak self] in self?.end($0) }
-        bar.contentView = NSHostingView(rootView: ScrollBar(status: status) { [weak self] in self?.end($0) })
-        for panel in [border, bar] {
+        bar.contentView = NSHostingView(rootView: ScrollBar { [weak self] in self?.end($0) })
+        for panel in [shade, bar] {
             panel.level = .screenSaver
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false
@@ -30,19 +31,22 @@ import SwiftUI
             panel.isOpaque = false
             panel.hasShadow = false
         }
-        panels = [border, bar]
-        border.orderFrontRegardless()
+        panels = [shade, bar]
+        shade.setFrame(screen, display: false)
+        shade.orderFrontRegardless()
         bar.makeKeyAndOrderFront(nil)
     }
 
-    /// Shows the size of the image so far, in pixels.
-    func update(width: Int, height: Int, step: Stitcher.Step) {
-        status.text =
-            switch step {
-            case .added, .unchanged: "\(width) × \(height)"
-            case .lost: "Go back to the last captured part"
-            case .full: "Maximum height reached"
-            }
+    /// Shows the size of the image so far, in pixels, and its preview if it changed.
+    func update(size: CGSize, step: Stitcher.Step, preview: CGImage?) {
+        guard let status else { return }
+        if let preview {
+            // The first capture fills the area, so there is nothing to report until more is added.
+            if status.preview != nil { status.grown = true }
+            status.preview = preview
+            status.size = size
+        }
+        status.step = step
     }
 
     func close() {
@@ -58,14 +62,30 @@ import SwiftUI
     }
 }
 
-/// Below the area, above it if there is no room, or else inside it. All in screen coordinates.
+private let gap: CGFloat = 10
+
+/// Below the right end of the area, above it if there is no room, or else inside it. All in screen coordinates.
 func barFrame(_ size: CGSize, around area: CGRect, in screen: CGRect) -> CGRect {
-    let gap: CGFloat = 10
     let below = area.minY - gap - size.height
     let above = area.maxY + gap
     let y = below >= screen.minY ? below : above + size.height <= screen.maxY ? above : area.minY + gap
-    let x = min(max(area.midX - size.width / 2, screen.minX), screen.maxX - size.width)
+    let x = max(area.maxX - size.width, screen.minX)
     return CGRect(origin: CGPoint(x: x, y: y), size: size)
+}
+
+/// Right of the area, or left of it if there is no room, or nil if there is none on either side. Lines up with the
+/// bottom of the area, grows up, and shrinks once it is as tall as the screen. All in screen coordinates.
+func previewFrame(_ image: CGSize, beside area: CGRect, in screen: CGRect) -> CGRect? {
+    let right = screen.maxX - area.maxX - gap * 2
+    let left = area.minX - screen.minX - gap * 2
+    guard let room = [right, left].first(where: { $0 >= 80 }) else { return nil }
+    let width = min(max(area.width * 0.45, 120), 240, room)
+    let tallest = screen.height - gap * 2
+    let ratio = min(width / image.width, tallest / image.height)
+    let size = CGSize(width: image.width * ratio, height: image.height * ratio)
+    return CGRect(
+        x: right >= 80 ? area.maxX + gap : area.minX - gap - size.width,
+        y: min(area.minY, screen.maxY - gap - size.height), width: size.width, height: size.height)
 }
 
 private final class BarPanel: NSPanel {
@@ -92,23 +112,73 @@ private final class BarPanel: NSPanel {
 }
 
 @MainActor private final class ScrollStatus: ObservableObject {
-    @Published var text = "Scroll down slowly"
+    @Published var size = CGSize.zero
+    @Published var step = Stitcher.Step.added
+    @Published var preview: CGImage?
+    /// Whether anything was added to the first capture.
+    @Published var grown = false
+    let area: CGRect
+    let screen: CGRect
+
+    init(area: CGRect, screen: CGRect) {
+        self.area = area
+        self.screen = screen
+    }
+
+    var text: String {
+        switch step {
+        case .lost: "Go back to the last captured part"
+        case .full: "Maximum height reached"
+        case .added, .unchanged: grown ? "\(Int(size.width)) × \(Int(size.height)) px" : "Scroll down slowly"
+        }
+    }
+
+    /// From the top left corner of the screen, as SwiftUI expects.
+    func local(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX - screen.minX, y: screen.maxY - rect.maxY, width: rect.width, height: rect.height)
+    }
+}
+
+private struct ScrollShade: View {
+    @ObservedObject var status: ScrollStatus
+
+    var body: some View {
+        let area = status.local(status.area)
+        ZStack(alignment: .topLeading) {
+            Path { path in
+                path.addRect(CGRect(origin: .zero, size: status.screen.size))
+                path.addRect(area)
+            }
+            .fill(.black.opacity(0.36), style: FillStyle(eoFill: true))
+            Rectangle().strokeBorder(Color.accentColor, lineWidth: 1)
+                .frame(width: area.width + 2, height: area.height + 2).offset(x: area.minX - 1, y: area.minY - 1)
+            Text(status.text).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                .foregroundStyle(.white).fixedSize().padding(.horizontal, 7).frame(height: 20)
+                .background(status.step == .lost ? Color.orange : .accentColor, in: .rect(cornerRadius: 3))
+                // Inside the area if there is no room above it.
+                .offset(x: area.minX, y: area.minY >= 24 ? area.minY - 24 : area.minY + 4)
+            if let preview = status.preview,
+                let frame = previewFrame(status.size, beside: status.area, in: status.screen).map(status.local)
+            {
+                Image(decorative: preview, scale: 1).resizable().interpolation(.high)
+                    .frame(width: frame.width, height: frame.height)
+                    .overlay(Rectangle().strokeBorder(.primary.opacity(0.15)))
+                    .offset(x: frame.minX, y: frame.minY)
+            }
+        }
+        .frame(width: status.screen.width, height: status.screen.height, alignment: .topLeading)
+        .ignoresSafeArea()
+    }
 }
 
 private struct ScrollBar: View {
-    static let size = CGSize(width: 400, height: 44)
-    @ObservedObject var status: ScrollStatus
+    static let size = CGSize(width: 76, height: 32)
     let end: (ScrollPanels.Outcome) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(status.text).monospacedDigit().lineLimit(1)
-            Spacer(minLength: 0)
-            Button("Cancel") { end(.cancelled) }.help("Cancel (Esc)")
-            Button("Done") { end(.done) }.buttonStyle(.borderedProminent).help("Done (Return)")
+        CaptureBar(size: Self.size) {
+            BarButton("xmark", help: "Cancel (Esc)", label: "Cancel", color: .red) { end(.cancelled) }
+            BarButton("checkmark", help: "Done (Return)", label: "Done", color: .accentColor) { end(.done) }
         }
-        .padding(.horizontal, 12).frame(width: Self.size.width, height: Self.size.height)
-        .background(.regularMaterial, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12)))
     }
 }

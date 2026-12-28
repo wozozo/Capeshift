@@ -39,16 +39,31 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(
             pixelRect(rect, size: CGSize(width: 800, height: 600), width: 1600, height: 1200),
             CGRect(x: 15, y: 26, width: 300, height: 180))
-        // 操作バーは範囲の下、入らなければ上、どちらも無理なら範囲内の下端。左右は画面に収める
+        // 操作バーは範囲の右下、入らなければ右上、どちらも無理なら範囲内の下端。左右は画面に収める
         let screen = CGRect(x: -1000, y: 0, width: 1000, height: 800)
-        let bar = CGSize(width: 300, height: 40)
+        let bar = CGSize(width: 80, height: 32)
         XCTAssertEqual(
             barFrame(bar, around: CGRect(x: -800, y: 200, width: 400, height: 400), in: screen),
-            CGRect(x: -750, y: 150, width: 300, height: 40))
+            CGRect(x: -480, y: 158, width: 80, height: 32))
         XCTAssertEqual(
-            barFrame(bar, around: CGRect(x: -1000, y: 20, width: 100, height: 400), in: screen),
-            CGRect(x: -1000, y: 430, width: 300, height: 40))
-        XCTAssertEqual(barFrame(bar, around: screen, in: screen), CGRect(x: -650, y: 10, width: 300, height: 40))
+            barFrame(bar, around: CGRect(x: -1000, y: 20, width: 50, height: 400), in: screen),
+            CGRect(x: -1000, y: 430, width: 80, height: 32))
+        XCTAssertEqual(barFrame(bar, around: screen, in: screen), CGRect(x: -80, y: 10, width: 80, height: 32))
+        // プレビューは範囲の右、入らなければ左。下端をそろえて上へ伸び、画面の高さを超えたら縮む
+        let area = CGRect(x: -900, y: 200, width: 400, height: 400)
+        XCTAssertEqual(
+            previewFrame(CGSize(width: 800, height: 800), beside: area, in: screen),
+            CGRect(x: -490, y: 200, width: 180, height: 180))
+        XCTAssertEqual(
+            previewFrame(CGSize(width: 800, height: 3000), beside: area, in: screen),
+            CGRect(x: -490, y: 115, width: 180, height: 675))
+        XCTAssertEqual(
+            previewFrame(CGSize(width: 800, height: 7800), beside: area, in: screen),
+            CGRect(x: -490, y: 10, width: 80, height: 780))
+        XCTAssertEqual(
+            previewFrame(CGSize(width: 800, height: 800), beside: area.offsetBy(dx: 500, dy: 0), in: screen),
+            CGRect(x: -590, y: 200, width: 180, height: 180))
+        XCTAssertNil(previewFrame(CGSize(width: 800, height: 800), beside: screen, in: screen))
     }
 
     func testWindowPlacement() {
@@ -375,6 +390,64 @@ final class CapeshiftTests: XCTestCase {
         session.change { $0.undo() }
         let untouched = try await session.finish(nil)
         XCTAssertEqual(try pixels(XCTUnwrap(untouched).pixels)(550, 250), original(550, 250))
+        // 範囲を選んだ後に撮り方を選べる。選ぶ前なら範囲を引き直せる
+        do {
+            func picker(asks: Bool) -> (SelectionView, () -> [Selection]) {
+                let panel = SelectionPanel(
+                    contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+                    backing: .buffered, defer: true)
+                let view = SelectionView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+                view.asks = asks
+                panel.contentView = view
+                var results: [Selection] = []
+                panel.finish = { if case .success(let selection) = $0 { results.append(selection) } }
+                // 窓は view から弱く参照されるだけなので、結果と一緒に保持する
+                return (view, { withExtendedLifetime(panel) { results } })
+            }
+            func drag(_ view: SelectionView, from start: CGPoint, to end: CGPoint) throws {
+                func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+                    try XCTUnwrap(
+                        .mouseEvent(
+                            with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                }
+                view.mouseDown(with: try event(.leftMouseDown, start))
+                view.mouseUp(with: try event(.leftMouseUp, end))
+            }
+            func press(_ view: SelectionView, _ key: UInt16) throws {
+                view.keyDown(
+                    with: try XCTUnwrap(
+                        .keyEvent(
+                            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                            keyCode: key)))
+            }
+            let first = CGRect(x: 100, y: 100, width: 300, height: 200)
+            let (plain, taken) = picker(asks: false)
+            try drag(plain, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
+            XCTAssertEqual(taken(), [Selection(rect: first, scrolls: false)])
+
+            let (asking, chosen) = picker(asks: true)
+            try press(asking, 36)
+            try drag(asking, from: CGPoint(x: 500, y: 450), to: CGPoint(x: 560, y: 500))
+            XCTAssertEqual(asking.subviews.count, 1)
+            try drag(asking, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
+            XCTAssertEqual(asking.subviews.count, 1)
+            // メニューの余白を押しても、範囲は変わらない
+            let edge = try XCTUnwrap(asking.subviews.first).frame
+            try drag(asking, from: CGPoint(x: edge.minX + 1, y: edge.midY), to: CGPoint(x: edge.minX + 9, y: edge.maxY))
+            XCTAssertEqual(asking.subviews.count, 1)
+            XCTAssertEqual(chosen(), [])
+            // Return は普通のスクリーンショット
+            try press(asking, 36)
+            XCTAssertEqual(chosen(), [Selection(rect: first, scrolls: false)])
+
+            let (scrolling, scrolled) = picker(asks: true)
+            try drag(scrolling, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
+            scrolling.choose(scrolls: true)
+            XCTAssertEqual(scrolled(), [Selection(rect: first, scrolls: true)])
+        }
+
         // 普通の画像は全体を収め、縦長の画像だけを幅に合わせる。拡大はしない
         let room = CGSize(width: 720, height: 400)
         XCTAssertEqual(canvasSize(CGSize(width: 300, height: 200), in: room), room)
@@ -501,6 +574,11 @@ final class CapeshiftTests: XCTestCase {
             let stitched = try stitcher.image()
             XCTAssertEqual(stitched.height, 1500)
             XCTAssertTrue(try same(stitched, long))
+
+            // プレビューは縦横比を保って縮め、拡大はしない
+            let small = try stitcher.preview(fitting: CGSize(width: 200, height: 300))
+            XCTAssertEqual(CGSize(width: small.width, height: small.height), CGSize(width: 80, height: 300))
+            XCTAssertEqual(try stitcher.preview(fitting: CGSize(width: 900, height: 9000)).width, 400)
 
             // 固定ヘッダーは最初の一回だけ残る
             let header = CGRect(x: 0, y: 540, width: 400, height: 60)
