@@ -6,6 +6,43 @@ struct ChatOptions: Codable, Equatable, Sendable {
     var instructions: String?
     /// How much the answers vary. Nil leaves it to the model.
     var temperature: Double?
+    /// Whether the model may search the web, if the settings allow it. Nil means yes.
+    var search: Bool?
+}
+
+/// A page that a search found.
+struct ChatSource: Codable, Equatable, Sendable {
+    let title: String?
+    let url: String
+}
+
+/// Something the model did with a tool during its answer.
+struct ChatStep: Codable, Equatable, Identifiable, Sendable {
+    static let search = "search"
+    static let question = "question"
+
+    let id: UUID
+    /// Text, so that chats with the tools of later versions can be read.
+    let kind: String
+    /// The search terms or the question.
+    let text: String
+    /// What a search found.
+    var sources: [ChatSource]?
+    /// What the user could choose.
+    var options: [String]?
+    var answer: String?
+    /// Whether the user closed the question.
+    var dismissed: Bool?
+    /// Why the search failed.
+    var problem: String?
+
+    var isFinished: Bool { sources != nil || answer != nil || dismissed != nil || problem != nil }
+
+    /// What the model learns about a question. Nil if there is no answer.
+    var outcome: String? {
+        if let answer { return "The user answered: " + answer }
+        return dismissed == true ? "The user didn’t answer." : nil
+    }
 }
 
 /// A question and its answer. It never changes once it is done, so Macs can share it without conflicts.
@@ -30,6 +67,28 @@ struct ChatTurn: Codable, Equatable, Identifiable, Sendable {
     var state = State.running
     /// Why there is no complete answer.
     var problem: String?
+    /// What the model did with tools, in order. Nil if it used none.
+    var steps: [ChatStep]?
+
+    /// The pages that searches found, each one once.
+    var sources: [(title: String, url: URL)] {
+        var seen = Set<String>()
+        return (steps ?? []).flatMap { $0.sources ?? [] }.compactMap { source in
+            guard let url = URL(string: source.url), ["http", "https"].contains(url.scheme?.lowercased()),
+                let host = url.host(), seen.insert(source.url).inserted
+            else { return nil }
+            let title = (source.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return (title.isEmpty ? host : title, url)
+        }
+    }
+
+    /// The question with the answers that the user gave meanwhile. What searches found isn’t sent again.
+    fileprivate var recalled: String {
+        let answers = (steps ?? []).filter { $0.kind == ChatStep.question }
+            .compactMap { step in step.outcome.map { "- \(step.text) \($0)" } }
+        guard !answers.isEmpty else { return message }
+        return message + "\n\nWhile answering, you asked the user:\n" + answers.joined(separator: "\n")
+    }
 
     /// The question with its attachment.
     fileprivate var message: String {
@@ -49,7 +108,7 @@ struct ChatTurn: Codable, Equatable, Identifiable, Sendable {
 func chatMessages(_ turns: [ChatTurn], asking: ChatTurn, languages: [String]) -> [ModelRequest.Message] {
     [.init(role: "system", content: chatPrompt(languages: languages, instructions: asking.options?.instructions))]
         + turns.filter { $0.state == .done }.flatMap {
-            [.init(role: "user", content: $0.message), .init(role: "assistant", content: $0.answer)]
+            [.init(role: "user", content: $0.recalled), .init(role: "assistant", content: $0.answer)]
         } + [.init(role: "user", content: asking.message)]
 }
 

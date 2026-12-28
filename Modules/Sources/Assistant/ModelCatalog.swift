@@ -15,6 +15,8 @@ struct ModelInfo: Equatable, Identifiable, Sendable {
     var limit: Int?
     /// Whether it accepts a temperature. Nil if unknown.
     var temperature: Bool?
+    /// Whether it can call tools. Nil if unknown.
+    var tools: Bool?
 
     /// Reads the list, without the models that aren’t for text and those that can’t be read.
     static func parse(_ data: Data) throws -> [ModelInfo] {
@@ -26,7 +28,7 @@ struct ModelInfo: Equatable, Identifiable, Sendable {
             ModelInfo(
                 id: $0.id, name: $0.name, efforts: $0.capabilities?.reasoning?.effort ?? [], trains: $0.go?.training,
                 zdr: $0.go?.zdr, limit: $0.limit?.input ?? $0.limit?.context,
-                temperature: $0.capabilities?.temperature)
+                temperature: $0.capabilities?.temperature, tools: $0.capabilities?.tools?.supported)
         }
     }
 
@@ -45,7 +47,9 @@ private struct ModelList: Decodable {
     struct Model: Decodable {
         struct Capabilities: Decodable {
             struct Reasoning: Decodable { let effort: [String]? }
+            struct Tools: Decodable { let supported: Bool? }
             let reasoning: Reasoning?
+            let tools: Tools?
             let temperature: Bool?
         }
 

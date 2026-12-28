@@ -6,6 +6,12 @@ enum ModelRequest {
     struct Message: Encodable, Equatable {
         let role: String
         let content: String
+        /// The tools that the model called in this message.
+        var toolCalls: [ModelToolCall]?
+        /// The call that this message has the result of.
+        var toolCallId: String?
+        /// Some providers want the reasoning before a call back.
+        var reasoningContent: String?
     }
 
     private struct Body: Encodable {
@@ -15,6 +21,7 @@ enum ModelRequest {
         let temperature: Double?
         let stream = true
         let messages: [Message]
+        let tools: [ChatTool.Definition]?
     }
 
     /// Asks which models there are. This needs no key.
@@ -22,7 +29,8 @@ enum ModelRequest {
 
     /// Asks a model for the next message. `session` is the ID of the conversation.
     static func make(
-        _ messages: [Message], session: UUID, key: String, model: ModelChoice, temperature: Double? = nil
+        _ messages: [Message], session: UUID, key: String, model: ModelChoice, temperature: Double? = nil,
+        tools: [ChatTool] = []
     ) throws -> URLRequest {
         var request = try request("chat/completions")
         request.httpMethod = "POST"
@@ -33,7 +41,9 @@ enum ModelRequest {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         request.httpBody = try encoder.encode(
-            Body(model: model.id, reasoningEffort: model.effort, temperature: temperature, messages: messages))
+            Body(
+                model: model.id, reasoningEffort: model.effort, temperature: temperature, messages: messages,
+                tools: tools.isEmpty ? nil : tools.map(\.definition)))
         return request
     }
 
@@ -59,11 +69,44 @@ private struct ModelProblem: Decodable {
     let error: Details
 }
 
+/// A tool that the model wants to use, with its arguments as JSON.
+struct ModelToolCall: Encodable, Equatable {
+    private enum CodingKeys: String, CodingKey { case id, type, function }
+    private enum FunctionKeys: String, CodingKey { case name, arguments }
+
+    let id: String
+    let name: String
+    let arguments: String
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode("function", forKey: .type)
+        var function = values.nestedContainer(keyedBy: FunctionKeys.self, forKey: .function)
+        try function.encode(name, forKey: .name)
+        try function.encode(arguments, forKey: .arguments)
+    }
+}
+
 /// An answer that arrives in pieces, as server-sent events.
 struct ModelReply {
     private struct Event: Decodable {
         struct Choice: Decodable {
-            struct Delta: Decodable { let content: String? }
+            struct Delta: Decodable {
+                let content: String?
+                let reasoningContent: String?
+                let toolCalls: [Call]?
+            }
+            /// Only the first piece of a call has its ID and name.
+            struct Call: Decodable {
+                struct Function: Decodable {
+                    let name: String?
+                    let arguments: String?
+                }
+                let index: Int?
+                let id: String?
+                let function: Function?
+            }
             let finishReason: String?
             let delta: Delta?
         }
@@ -73,6 +116,8 @@ struct ModelReply {
 
     /// What has arrived, without the whitespace before it.
     private(set) var text = ""
+    private(set) var reasoning = ""
+    private var pieces = [Int: (id: String, name: String, arguments: String)]()
     private var finishReason: String?
 
     /// Returns whether the line added to the text.
@@ -92,18 +137,38 @@ struct ModelReply {
         }
         guard let choice = event.choices.first else { return false }
         finishReason = choice.finishReason ?? finishReason
+        reasoning += choice.delta?.reasoningContent ?? ""
+        for call in choice.delta?.toolCalls ?? [] {
+            var piece = pieces[call.index ?? 0] ?? ("", "", "")
+            if let id = call.id, !id.isEmpty { piece.id = id }
+            if let name = call.function?.name, !name.isEmpty { piece.name = name }
+            piece.arguments += call.function?.arguments ?? ""
+            pieces[call.index ?? 0] = piece
+        }
         let old = text.count
         text += choice.delta?.content ?? ""
         if old == 0 { text = String(text.drop(while: \.isWhitespace)) }
         return text.count > old
     }
 
+    /// The tools to run before the model goes on, once no more lines arrive. Empty if this is the end of the answer.
+    func calls() throws -> [ModelToolCall] {
+        guard !pieces.isEmpty else { return [] }
+        // The arguments may be incomplete.
+        guard finishReason == "tool_calls" || finishReason == "stop" else { throw Self.cutOff }
+        return pieces.sorted { $0.key < $1.key }.map {
+            ModelToolCall(id: $0.value.id, name: $0.value.name, arguments: $0.value.arguments)
+        }
+    }
+
+    private static let cutOff = Failure.message("The answer was cut off.")
+
     /// The whole answer, once no more lines arrive.
     func finished() throws -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw ModelRequest.failure("", status: 200) }
         // Part of an answer would look complete.
-        guard finishReason == "stop" else { throw Failure.message("The answer was cut off.") }
+        guard finishReason == "stop" else { throw Self.cutOff }
         return text
     }
 }

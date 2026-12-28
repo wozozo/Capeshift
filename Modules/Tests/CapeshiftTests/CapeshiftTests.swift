@@ -1447,6 +1447,7 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(body["model"] as? String, "muse-ember-1.1")
         XCTAssertEqual(body["reasoning_effort"] as? String, "minimal")
         XCTAssertEqual(body["stream"] as? Bool, true)
+        XCTAssertNil(body["tools"])  // 翻訳や要約にはツールを渡さない
         let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
         XCTAssertEqual(messages.map { $0["role"] }, ["system", "user"])
         XCTAssertEqual(messages[1]["content"], " secret\n")
@@ -1530,14 +1531,14 @@ final class CapeshiftTests: XCTestCase {
 
         let catalogBody = #"""
             {"data":[
-             {"id":"a","name":"A","type":"chat","capabilities":{"reasoning":{"effort":["low","high"]}},"go":{"training":false,"zdr":true},"limit":{"context":1050000,"input":922000}},
+             {"id":"a","name":"A","type":"chat","capabilities":{"tools":{"supported":true},"reasoning":{"effort":["low","high"]}},"go":{"training":false,"zdr":true},"limit":{"context":1050000,"input":922000}},
              {"id":"b","name":"B","type":"chat","capabilities":{"reasoning":{"supported":true}},"limit":{"context":1000000}},
              {"id":"broken"},
              {"id":"e","name":"E","type":"embedding"}]}
             """#
         let catalog = try ModelInfo.parse(Data(catalogBody.utf8))
         XCTAssertEqual(catalog, [
-            ModelInfo(id: "a", name: "A", efforts: ["low", "high"], trains: false, zdr: true, limit: 922_000),
+            ModelInfo(id: "a", name: "A", efforts: ["low", "high"], trains: false, zdr: true, limit: 922_000, tools: true),
             ModelInfo(id: "b", name: "B", efforts: [], trains: nil, zdr: nil, limit: 1_000_000),
         ])
         XCTAssertThrowsError(try ModelInfo.parse(Data("<html>".utf8)))
@@ -2352,6 +2353,98 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertFalse(listed[0].matches("ない"))
         XCTAssertEqual(library.recentModels.map(\.id).first, "fixed")
         XCTAssertEqual(Set(library.recentModels.map(\.id)).count, library.recentModels.count)
+
+        // 細切れで届くツールの呼び出しを、番号順に組み立てる
+        func calling(_ calls: String, _ finish: String = "null") -> String {
+            #"data: {"choices":[{"finish_reason":\#(finish),"delta":{"reasoning_content":"考","tool_calls":[\#(calls)]}}]}"# + "\n"
+        }
+        for (finish, expected) in [("tool_calls", 2), ("stop", 2), ("length", nil)] as [(String, Int?)] {
+            var reply = ModelReply()
+            let body = delta("調べます")
+                + calling(#"{"index":0,"id":"a","function":{"name":"web_search","arguments":"{\"que"}}"#)
+                + calling(#"{"index":1,"id":"b","function":{"name":"ask_user_question","arguments":"{}"}}"#)
+                + calling(#"{"index":0,"function":{"arguments":"ry\":\"x\"}"}}"#, "\"\(finish)\"")
+            for try await line in lines(body) { _ = try reply.add(line) }
+            XCTAssertEqual(reply.text, "調べます")
+            XCTAssertEqual(reply.reasoning, "考考考")
+            guard expected != nil else {
+                XCTAssertThrowsError(try reply.calls()) { XCTAssertEqual($0 as? Failure, .message("The answer was cut off.")) }
+                continue
+            }
+            XCTAssertEqual(try reply.calls(), [
+                ModelToolCall(id: "a", name: "web_search", arguments: #"{"query":"x"}"#),
+                ModelToolCall(id: "b", name: "ask_user_question", arguments: "{}"),
+            ])
+        }
+        // ツールの定義のキーは変えずに送る
+        func json(_ request: URLRequest?) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any])
+        }
+        let exchangeOfCall: [ModelRequest.Message] = [
+            .init(role: "assistant", content: "", toolCalls: [ModelToolCall(id: "a", name: "web_search", arguments: "{}")], reasoningContent: "考"),
+            .init(role: "tool", content: "結果", toolCallId: "a"),
+        ]
+        let offering = try json(ModelRequest.make(exchangeOfCall, session: session, key: "k", model: model, tools: [.search, .question]))
+        let functions = try XCTUnwrap(offering["tools"] as? [[String: Any]]).compactMap { $0["function"] as? [String: Any] }
+        XCTAssertEqual(functions.map { $0["name"] as? String }, ["web_search", "ask_user_question"])
+        let properties = (functions[1]["parameters"] as? [String: Any])?["properties"] as? [String: Any]
+        let choices = try XCTUnwrap(properties?["options"] as? [String: Any])
+        XCTAssertEqual(choices["minItems"] as? Int, 2)
+        XCTAssertEqual(choices["maxItems"] as? Int, 6)
+        let exchanged = try XCTUnwrap(offering["messages"] as? [[String: Any]])
+        XCTAssertEqual(exchanged[0]["reasoning_content"] as? String, "考")
+        XCTAssertEqual(
+            exchanged[0]["tool_calls"] as? NSArray,
+            [["id": "a", "type": "function", "function": ["name": "web_search", "arguments": "{}"]]] as NSArray)
+        XCTAssertEqual(exchanged[1]["tool_call_id"] as? String, "a")
+        XCTAssertNil(try json(ModelRequest.make([], session: session, key: "k", model: model))["tools"])
+
+        // 引数は、実行する前に確かめる
+        XCTAssertEqual(try ChatTool.query(#"{"query":"  x "}"#), "x")
+        for query in [" ", String(repeating: "あ", count: 501)] { XCTAssertThrowsError(try ChatTool.query(#"{"query":"\#(query)"}"#)) }
+        XCTAssertThrowsError(try ChatTool.query("{"))
+        let parsed = try ChatTool.question(#"{"question":" Who? ","options":[" A ","B"]}"#)
+        XCTAssertEqual(parsed.text, "Who?")
+        XCTAssertEqual(parsed.options, ["A", "B"])
+        for (question, options) in [
+            ("Who?", ["A"]), ("Who?", ["1", "2", "3", "4", "5", "6", "7"]), ("Who?", ["A", " A"]), ("Who?", ["A", " "]), (" ", ["A", "B"]),
+        ] {
+            let arguments = try JSONSerialization.data(withJSONObject: ["question": question, "options": options])
+            XCTAssertThrowsError(try ChatTool.question(String(decoding: arguments, as: UTF8.self)), "\(question) \(options)")
+        }
+
+        // 参照元は重複を除き、Webのページだけにする
+        var researched = turn("質問", "回答", .done, at: 1)
+        researched.steps = [
+            ChatStep(id: UUID(), kind: ChatStep.search, text: "秘密の検索", sources: [
+                ChatSource(title: "A", url: "https://a.example/1"), ChatSource(title: " ", url: "https://b.example/2"),
+                ChatSource(title: "悪", url: "javascript:alert(1)"), ChatSource(title: "悪", url: "file:///etc/passwd"),
+            ]),
+            ChatStep(id: UUID(), kind: ChatStep.search, text: "y", sources: [
+                ChatSource(title: "A2", url: "https://a.example/1"), ChatSource(title: nil, url: "http://c.example"),
+            ]),
+            ChatStep(id: UUID(), kind: ChatStep.question, text: "Who?", options: ["A", "B"], answer: "A"),
+            ChatStep(id: UUID(), kind: ChatStep.question, text: "Why?", options: ["A", "B"], dismissed: true),
+            ChatStep(id: UUID(), kind: "later", text: "z"),
+        ]
+        XCTAssertEqual(researched.sources.map(\.title), ["A", "b.example", "c.example"])
+        XCTAssertEqual(researched.sources.map(\.url.absoluteString), ["https://a.example/1", "https://b.example/2", "http://c.example"])
+        XCTAssertEqual(researched.steps?.map(\.isFinished), [true, true, true, true, false])
+        // 知らないツールの記録があっても、記録がなくても読める
+        for steps in [researched.steps, nil] {
+            researched.steps = steps
+            XCTAssertEqual(try JSONDecoder().decode(ChatTurn.self, from: JSONEncoder().encode(researched)), researched)
+        }
+        // 次の質問には、選んだ答えだけを添える
+        researched.steps = [
+            ChatStep(id: UUID(), kind: ChatStep.search, text: "秘密の検索", sources: [ChatSource(title: "A", url: "https://a.example/1")]),
+            ChatStep(id: UUID(), kind: ChatStep.question, text: "Who?", options: ["A", "B"], answer: "A"),
+            ChatStep(id: UUID(), kind: ChatStep.question, text: "Why?", options: ["A", "B"], dismissed: true),
+        ]
+        let recalled = chatMessages([researched], asking: turn("続き"), languages: [])
+        XCTAssertEqual(
+            recalled[1].content,
+            "質問\n\nWhile answering, you asked the user:\n- Who? The user answered: A\n- Why? The user didn’t answer.")
 
         // 変換を確定する↩では送信しない
         let enter = #selector(NSResponder.insertNewline(_:))
