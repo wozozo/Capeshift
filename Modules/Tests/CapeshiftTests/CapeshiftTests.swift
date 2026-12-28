@@ -443,7 +443,7 @@ final class CapeshiftTests: XCTestCase {
 
         do {
             // 40 px ごとに違う帯を描いた、縦長のページ
-            func page(same: Bool = false) throws -> CGImage {
+            func page(same: Bool = false, blank: Range<Int> = 0..<0) throws -> CGImage {
                 let sheet = try XCTUnwrap(
                     CGContext(
                         data: nil, width: 400, height: 3000, bitsPerComponent: 8, bytesPerRow: 0,
@@ -458,6 +458,8 @@ final class CapeshiftTests: XCTestCase {
                         sheet.fill(CGRect(x: 10 + bar * 70, y: 3000 - row * 40 - 32, width: width, height: 24))
                     }
                 }
+                sheet.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                sheet.fill(CGRect(x: 0, y: 3000 - blank.upperBound, width: 400, height: blank.count))
                 return try XCTUnwrap(sheet.makeImage())
             }
             func shot(_ page: CGImage, _ offset: Int, cover: CGRect = .zero) throws -> CGImage {
@@ -516,6 +518,25 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(
                 try barred.add(shot(long, 130, cover: CGRect(x: 360, y: 200, width: 40, height: 200))), .added)
             XCTAssertEqual(barred.height, 730)
+            XCTAssertTrue(try same(barred.image(), long))
+
+            // 後から読み込まれた画像で止まっても、少し戻れば再開し、読み込み後の内容が残る
+            let loading = try page(blank: 680..<800)
+            var late = Stitcher(ignoring: 40)
+            XCTAssertEqual(try late.add(shot(loading, 200)), .added)
+            XCTAssertEqual(try late.add(shot(long, 200)), .lost)
+            XCTAssertEqual(try late.add(shot(long, 60)), .unchanged)
+            XCTAssertEqual(try late.add(shot(long, 260)), .added)
+            XCTAssertEqual(late.height, 660)
+            let below = try XCTUnwrap(long.cropping(to: CGRect(x: 0, y: 200, width: 400, height: 660)))
+            XCTAssertTrue(try same(late.image(), below))
+
+            // 終端を超えて弾んだ分の空白は、戻ったときに消える
+            let ended = try page(blank: 1000..<3000)
+            var bounced = Stitcher(ignoring: 40)
+            for offset in [300, 400, 500] { XCTAssertEqual(try bounced.add(shot(ended, offset)), .added) }
+            XCTAssertEqual(try bounced.add(shot(ended, 400)), .unchanged)
+            XCTAssertEqual(bounced.height, 700)
 
             // どこでも重なる内容は、推測でつながない
             let repeated = try page(same: true)

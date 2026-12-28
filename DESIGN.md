@@ -96,7 +96,8 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 - An area selection stays within one display. Capeshift's own windows are not captured. Starting another capture while one is in progress returns "busy".
 - In a scrolling capture, the user scrolls down and each newly shown part is added below the last one. No Accessibility permission is needed. Return finishes and Esc cancels while the bar has the keyboard; the buttons always work.
-- The position is found by comparing rows of pixels, without the 20 pt on the right where a scroll bar may show. If it isn't certain, nothing is added until the user goes back to the last captured part. Screens that are blank or repeat the same rows can't be passed.
+- The position is found by comparing rows of pixels, without the 20 pt on the right where a scroll bar may show. If it isn't certain, nothing is added until the user goes back to the last captured part. Screens that are blank or repeat the same rows can't be passed. Content that loads late can stop the capture; going back a little resumes it, and rows shown again are updated.
+- Blank rows below the content are dropped when the user scrolls back up, since scrolling past the end shows them.
 - A scrolling capture stops growing at 30,000 pixels and keeps what it has. A fixed header is kept once. Leave fixed sidebars and footers, and headers that appear only after scrolling, out of the selection; otherwise the capture stops growing.
 - If something else is copied during text recognition or editing, the newer copy is kept.
 - An image is released when its last reference goes away. Once a thumbnail is closed, an unsaved image is gone.

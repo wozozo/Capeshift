@@ -1,5 +1,6 @@
 import CommandAPI
 import CoreGraphics
+import Foundation
 
 /// Joins captures of an area that scrolls down into one image.
 struct Stitcher: Sendable {
@@ -7,10 +8,14 @@ struct Stitcher: Sendable {
 
     private let trailing: Int
     private let limit: Int
-    private var strips: [CGImage] = []
-    /// The rows of the last capture that added something.
-    private var last: Rows?
-    private(set) var height = 0
+    private var width = 0
+    /// Four bytes per pixel, from the top.
+    private var pixels: [UInt8] = []
+    /// Whether each row of the result shows more than a plain color.
+    private var patterned: [Bool] = []
+    /// The last capture whose position is known, and that position.
+    private var last: (rows: Rows, offset: Int)?
+    var height: Int { patterned.count }
 
     /// Leaves out `trailing` pixels on the right when comparing, since a scroll bar shows there only while scrolling.
     init(ignoring trailing: Int, limit: Int = 30_000) {
@@ -18,36 +23,75 @@ struct Stitcher: Sendable {
         self.limit = limit
     }
 
-    /// Adds what `image` shows below the last capture. Adds nothing unless the position is certain.
+    /// Adds what `image` shows below the result, and updates the rows it shows again, since content may load late.
+    /// Changes nothing unless the position is certain.
     mutating func add(_ image: CGImage) throws -> Step {
         guard height < limit else { return .full }
         let rows = try Rows(image, ignoring: trailing)
-        var new = rows.count
+        var offset = 0
+        var header = 0
         if let last {
-            guard image.width == strips[0].width, rows.count == last.count else { throw Failure.invalid }
-            guard let distance = rows.distance(from: last) else { return .lost }
-            guard distance > 0 else { return .unchanged }
-            new = distance
+            guard image.width == width, rows.count == last.rows.count else { throw Failure.invalid }
+            guard let move = rows.move(from: last.rows) else { return .lost }
+            guard move.distance != 0 else { return .unchanged }
+            offset = last.offset + move.distance
+            header = move.header
         }
-        let kept = min(new, limit - height)
-        strips.append(
-            try copied(image, CGRect(x: 0, y: image.height - new, width: image.width, height: kept)))
-        height += kept
-        last = rows
-        return height == limit ? .full : .added
+        let bytes = try rgba(image)
+        let before = height
+        width = image.width
+        last = (rows, offset)
+        let bottom = offset + rows.count
+        let end = min(bottom, limit)
+        if end > before {
+            pixels.append(contentsOf: repeatElement(0, count: (end - before) * width * 4))
+            patterned.append(contentsOf: repeatElement(false, count: end - before))
+        }
+        // The first capture keeps its header, and later ones leave theirs out.
+        let start = max(header, offset + header)
+        if start < end {
+            for row in start..<end {
+                // Rows shown before keep their right side, or every position of the scroll bar would stay in the image.
+                let length = (row < before ? max(0, width - trailing) : width) * 4
+                let source = (row - offset) * width * 4
+                pixels.replaceSubrange(row * width * 4..<row * width * 4 + length, with: bytes[source..<source + length])
+            }
+            patterned.replaceSubrange(start..<end, with: rows.patterned[(start - offset)..<(end - offset)])
+        }
+        // Scrolling past the end shows plain rows until the content springs back.
+        let shown = max(bottom, rows.count)
+        if shown < height, !patterned[shown...].contains(true) {
+            patterned.removeSubrange(shown...)
+            pixels.removeSubrange((shown * width * 4)...)
+        }
+        return height == limit ? .full : height > before ? .added : .unchanged
     }
 
     func image() throws -> CGImage {
-        guard let width = strips.first?.width else { throw Failure.invalid }
-        let bitmap = try canvas(width: width, height: height)
-        var bottom = height
-        for strip in strips {
-            bottom -= strip.height
-            bitmap.draw(strip, in: CGRect(x: 0, y: bottom, width: width, height: strip.height))
-        }
-        guard let result = bitmap.makeImage() else { throw Failure.invalid }
+        guard height > 0, let provider = CGDataProvider(data: Data(pixels) as CFData),
+            let result = CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { throw Failure.invalid }
         return result
     }
+}
+
+private func rgba(_ image: CGImage) throws -> [UInt8] {
+    let row = image.width * 4
+    var bytes = [UInt8](repeating: 0, count: row * image.height)
+    try bytes.withUnsafeMutableBytes { buffer in
+        guard
+            let context = CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: row, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw Failure.invalid }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return bytes
 }
 
 /// The brightness of each row of pixels, averaged over groups of 16.
@@ -58,7 +102,7 @@ private struct Rows: Sendable {
     private let width: Int
     private let values: [UInt8]
     /// Whether each row shows more than a plain color.
-    private let patterned: [Bool]
+    let patterned: [Bool]
 
     init(_ image: CGImage, ignoring trailing: Int) throws {
         let compared = max(1, image.width - trailing)
@@ -87,8 +131,9 @@ private struct Rows: Sendable {
         }
     }
 
-    /// How far the content moved up since `old`, negative if it moved down, or nil if that isn’t certain.
-    func distance(from old: Rows) -> Int? {
+    /// How far the content moved up since `old`, negative if it moved down, and how many rows at the top stayed.
+    /// Returns nil if that isn’t certain.
+    func move(from old: Rows) -> (distance: Int, header: Int)? {
         values.withUnsafeBufferPointer { new in
             old.values.withUnsafeBufferPointer { previous in
                 func differ(_ a: Int, _ b: Int) -> Bool {
@@ -98,7 +143,7 @@ private struct Rows: Sendable {
                     return false
                 }
                 // Rows that stay at the top belong to a fixed header.
-                guard let top = (0..<count).first(where: { differ($0, $0) }) else { return 0 }
+                guard let top = (0..<count).first(where: { differ($0, $0) }) else { return (0, count) }
                 let reach = count - top - count / 10
                 guard reach > 0 else { return nil }
                 /// The share of rows with content that differ, or nil if too few have content to prove anything.
@@ -126,7 +171,7 @@ private struct Rows: Sendable {
                     fine.allSatisfy({ $0.distance == best.distance || $0.cost > best.cost }),
                     rough.allSatisfy({ abs($0.distance - near) <= 8 || $0.cost >= best.cost + 0.2 })
                 else { return nil }
-                return best.distance
+                return (best.distance, top)
             }
         }
     }
