@@ -38,7 +38,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Browsers | Deciding where to open a link, the chooser, launching browsers | Doesn't save URLs or change Chrome's files |
 | Calculator | Expressions, units, and currencies; fetching exchange rates | The calculation functions neither use the network nor save anything |
 | Quicklinks | Registering links, replacing `{query}`, opening links | Launcher decides the ranking |
-| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, the user’s AI commands, storing the API key, settings, the chats, their files in the sync folder, and the content of their window | Doesn't read the selection. Saves only chats, never the text or the result of a command that isn't continued in one |
+| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, the user’s AI commands, storing the API key, settings, the chats, the tools that models call in them, web searches through OpenCode, their files in the sync folder, and the content of their window | Doesn't read the selection. Saves only chats, never the text or the result of a command that isn't continued in one |
 | BrowserPages | Communicating with Raycast Companion, reading the text of the visible tab, settings | Doesn't save the page text. Never asks the extension to run scripts or read browsing history |
 | AppleShortcuts | Listing and running shortcuts from the Shortcuts app | Doesn't save the list or the names. Launcher decides the ranking |
 
@@ -128,7 +128,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 - Translation goes into the Mac's language, or into English if the text is already in that language. If the Mac's language is English, such text is translated into the next preferred language. The model detects the language. The limit is 10,000 characters per request.
 - Summaries are written in the Mac's language, whatever the language of the original. The limit is 50,000 characters per request.
-- Requests go directly to OpenCode Go, with no tools provided. The result is shown as it arrives and can't be copied or used as a replacement until it is complete. Requests time out after 60 seconds without any data, or after 5 minutes in total. If a response is cut off partway, only the reason is shown.
+- Requests go directly to OpenCode Go, with no tools provided; only chats have tools. The result is shown as it arrives and can't be copied or used as a replacement until it is complete. Requests time out after 60 seconds without any data, or after 5 minutes in total. If a response is cut off partway, only the reason is shown.
 - The selection is read through Accessibility. If that fails, Capeshift sends ⌘C and then restores the clipboard. Copies made during this time are not recorded in history. The ⌘C fallback doesn't support keyboard layouts where C isn't in its QWERTY position.
 - Closing the panel or clicking elsewhere cancels the request. Replacing pastes the text the same way as a snippet, but doesn't expand placeholders.
 - Summaries are shown with headings, lists, bold text, and code formatted; copying and replacing use the Markdown as is. Translations are shown with any symbols unchanged. Part of the text can be selected and copied with ⌘C, without formatting.
@@ -161,6 +161,10 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Chat Settings, at the right, sets the model, creativity, reasoning, and additional instructions of the selected chat, and the text size of all chats. Like the model, they apply from the next message on, are saved with that message, and don't carry over to new chats. Changes that no message was sent with are lost when the app quits.
 - Creativity is the temperature: 0.2, 0.6, or 1. Auto leaves it to the model. It is shown and sent only for models that the list of models says accept one, so not until the list is read. Additional instructions are added to the prompt.
 - The settings besides the model are one optional value of a turn, `ChatOptions`. A new one, such as the tools a chat may use, goes there as an optional value, so that chats of other versions can still be read. An older version leaves out what it doesn't know when it saves a chat.
+- Models that are known to accept tools can use them while they answer. Their definitions are part of `ChatTool`, and `ChatToolRun` runs the calls in order and sends the results back until the model stops calling. All tools of an answer are fixed when the question is sent. After 15 responses with calls, tools return only that the limit is reached, so that the model finishes; after 20 requests, the answer fails.
+- Web search uses the paid search of OpenCode with the same API key. It is off until the user turns it on in Settings, on each Mac, and each chat can turn it off. Turning it off in Settings also stops the searches of an answer that is arriving. An answer can have five searches, counting those that failed, and nothing is retried. If a search fails, the model learns why and goes on.
+- The model gets up to 4,000 characters of each page, less if the chat is almost full. The chat keeps the search terms, titles, and addresses, not the text, and later messages don’t send them again. Sources lists all pages that the model got, whether or not the answer uses them.
+- What the model did with tools is an optional value of a turn. The kind of each step is text, so that a chat with tools of a later version can still be read.
 - Each chat has one answer at a time; different chats can have theirs at once. If an answer fails, is cut off, or is stopped, what arrived stays with the reason. Try Again replaces only that turn. Nothing is sent again automatically.
 - The question is saved before it is sent, and the answer once it ends. A complete turn never changes. A chat that can't be read isn't listed, overwritten, or deleted.
 - Once a translation, summary, or answer of an AI command is complete, ⌘J continues it in a new chat with the same model, without running the command again. The chat gets the text that was sent and a short form of the request, because the prompts of commands forbid questions about the text. Commands that replace the selection don't offer this.
@@ -193,7 +197,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Features that record or monitor are off by default. If a permission is denied, only the feature that needs it is disabled.
 - Key sequences, search text, images, recognized text, and the contents of the clipboard and snippets are never logged.
 - The selection or page text is sent to OpenCode Go only when a translation, summary, or AI command is run. How long the provider keeps it, and whether it may train on it, depends on the chosen model. The API key is stored in the keychain and is never included in settings, logs, or sync.
-- A chat sends its messages and additional instructions to the chosen model each time the user asks. Chats stay on this Mac, unencrypted, until they are deleted. They are copied to the sync folder only if the user turns that on.
+- A chat sends its messages and additional instructions to the chosen model each time the user asks. If web search is on, the search terms that the model writes go to OpenCode without asking. Chats stay on this Mac, unencrypted, until they are deleted. They are copied to the sync folder only if the user turns that on.
 - When adding anything that sends data externally, show the destination and what will be sent before it runs.
 
 ## Saving settings
@@ -213,9 +217,9 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `history.json` | Whether history is on, retention period, excluded apps | No |
 | `calendar.json` | Event display settings | No |
 | `rates.json` | Exchange rates | No |
-| `assistant.json` | Whether AI commands for selected text are on, the default model, the models of the built-in commands | Optional, except the on/off state |
+| `assistant.json` | Whether AI commands for selected text and web search in chats are on, the default model, the models of the built-in commands | Optional, except the on/off states |
 | `ai-commands.json` | The user's AI commands | Optional |
-| `Chats/<UUID>.json` | A chat | Optional, only complete turns |
+| `Chats/<UUID>.json` | A chat, with its searches and the questions of the model | Optional, only complete turns |
 | `Chats/deleted.json` | The IDs of deleted chats | With the chats |
 | `pages.json` | Whether reading pages is on | No |
 | `sync-state.json` | Sync folder, device ID, base version, pending changes | No |

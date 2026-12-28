@@ -3,6 +3,9 @@ import SwiftUI
 public struct AssistantSettings: View {
     private enum Check: Equatable { case running, passed }
 
+    /// What decides whether searches work.
+    private struct SearchCheck: Equatable { let on: Bool, saved: Bool }
+
     private static let retention = URL(string: "https://opencode.ai/docs/go/#privacy")
 
     @ObservedObject private var assistant: Assistant
@@ -12,6 +15,8 @@ public struct AssistantSettings: View {
     @State private var check: Check?
     @State private var error: String?
     @State private var modelError: String?
+    @State private var searchProblem: ChatSearch.Problem?
+    @State private var searchError: String?
 
     public init(_ assistant: Assistant, commands: AICommandLibrary) {
         self.assistant = assistant
@@ -52,6 +57,7 @@ public struct AssistantSettings: View {
                     Text(check == .running ? "Checking…" : check == .passed ? "Connected" : "Connection")
                 }
             }
+            search
         }
         .onAppear { perform {} }
         if let draft = commands.draft {
@@ -61,6 +67,25 @@ public struct AssistantSettings: View {
             ).id(draft.id)
         } else {
             models
+        }
+    }
+
+    private var search: some View {
+        Toggle(isOn: Binding(get: { assistant.preferences.searches }, set: allowSearches)) {
+            Text("Web Search in Chats")
+            Text(
+                "Models can search the web while they answer. Each search costs $0.01, up to 5 for each message, and is paid from your OpenCode balance, not your Go plan. The model writes the search terms, which may include parts of the chat, and they are sent to OpenCode without asking."
+            )
+            if let searchError { Text(searchError).foregroundStyle(.red) }
+            if let searchProblem { SearchProblemText(message: searchProblem.message).foregroundStyle(.red) }
+        }
+        .task(id: SearchCheck(on: assistant.preferences.searches, saved: saved)) {
+            searchProblem = nil
+            guard assistant.preferences.searches, saved else { return }
+            let problem = await assistant.searchProblem()
+            // The switch or the key changed meanwhile.
+            guard !Task.isCancelled else { return }
+            searchProblem = problem
         }
     }
 
@@ -106,6 +131,15 @@ public struct AssistantSettings: View {
         var preferences = assistant.preferences
         preferences.enabled = on
         perform { try assistant.update(preferences) }
+    }
+
+    private func allowSearches(_ on: Bool) {
+        var preferences = assistant.preferences
+        preferences.searches = on
+        do {
+            try assistant.update(preferences)
+            searchError = nil
+        } catch { searchError = error.localizedDescription }
     }
 
     private func saveKey() {

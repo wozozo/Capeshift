@@ -336,9 +336,13 @@ private struct TurnView: View, Equatable {
                     .background(.quinary, in: .rect(cornerRadius: 16))
                     .padding(.leading, 60).frame(maxWidth: .infinity, alignment: .trailing)
             }
+            ForEach(turn.steps ?? []) { StepRow(step: $0, running: turn.state == .running, scale: scale) }
             if !turn.answer.isEmpty { MessageText(text: actions.render(turn.answer, turn.state != .done, scale)) }
+            if !turn.sources.isEmpty { SourceList(sources: turn.sources, scale: scale) }
             switch turn.state {
-            case .running: if turn.answer.isEmpty { ProgressView().controlSize(.small) }
+            case .running:
+                // The row of a tool shows that it is still running.
+                if turn.answer.isEmpty && turn.steps?.last?.isFinished != false { ProgressView().controlSize(.small) }
             case .done:
                 Button("Copy", systemImage: "doc.on.doc") { actions.copy(turn.answer) }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)

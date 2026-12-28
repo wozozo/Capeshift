@@ -40,6 +40,12 @@ struct ChatSettings: View {
                         ChatSettingField(effortName(choice.effort))
                     }
                 }
+                if assistant.preferences.searches {
+                    ChatSetting("Web Search", note: info?.tools == true ? nil : "This model can’t use tools.") {
+                        Toggle("Let the model search", isOn: search).toggleStyle(.switch).controlSize(.small)
+                            .disabled(info?.tools != true)
+                    }
+                }
                 ChatSetting("Additional Instructions") { instructions }
                 Divider()
                 ChatSetting("Text Size") { textSize }
@@ -59,6 +65,10 @@ struct ChatSettings: View {
 
     private var options: Binding<ChatOptions> {
         Binding(get: { library.options(for: library.selected) }, set: { library.set($0, for: library.selected) })
+    }
+
+    private var search: Binding<Bool> {
+        Binding(get: { options.wrappedValue.search != false }, set: { options.wrappedValue.search = $0 ? nil : false })
     }
 
     private var creativityName: String {
