@@ -1,3 +1,4 @@
+import ImageAccess
 import SwiftUI
 
 /// The bar of buttons next to a selected area.
@@ -37,6 +38,24 @@ struct BarButton: View {
             Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(color).frame(width: 32, height: 28).contentShape(.rect)
         }
-        .buttonStyle(.plain).help(help).accessibilityLabel(label)
+        .buttonStyle(.plain).hint(help).accessibilityLabel(label)
     }
+}
+
+/// Tells what the button under the pointer does.
+struct HintLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).fixedSize()
+            .padding(.horizontal, 8).frame(height: 24).background(.black.opacity(0.88), in: .rect(cornerRadius: 6))
+    }
+}
+
+/// Below the button and centered on it, or above it if there is no room. `screen` counts down from the top.
+func hintFrame(_ size: CGSize, for button: CGRect, in screen: CGRect) -> CGRect {
+    let below = button.maxY + 8
+    let y = below + size.height <= screen.maxY ? below : button.minY - 8 - size.height
+    let x = min(max(button.midX - size.width / 2, screen.minX + 4), screen.maxX - 4 - size.width)
+    return CGRect(origin: CGPoint(x: x, y: y), size: size)
 }

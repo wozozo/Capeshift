@@ -127,8 +127,6 @@ import ScreenCaptureKit
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hasShadow = false
-        // The app usually stays in the background.
-        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.setFrame(screen.frame, display: false)
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first(where: { $0.displayID == id }) else {

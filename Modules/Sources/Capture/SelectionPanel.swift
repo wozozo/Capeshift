@@ -36,8 +36,9 @@ final class SelectionView: NSView {
     var makeMarkup: ((CGRect) throws -> any Markup)?
     /// Draws on the selected area while the bar is shown.
     private(set) var markup: (any Markup)?
-    private var modeBar: NSHostingView<SelectionMenu>?
-    private var styleBar: NSView?
+    private var modeBar: NSHostingView<AnyView>?
+    private var styleBar: NSHostingView<AnyView>?
+    private var hint: (text: String, label: NSView)?
     private var start: CGPoint?
     private var selection = CGRect.zero
     override var isFlipped: Bool { true }
@@ -116,18 +117,24 @@ final class SelectionView: NSView {
         let menu = SelectionMenu(
             tools: markup.tools, scrolls: !markup.hasMarks, cancel: { [weak self] in self?.cancelOperation(nil) },
             choose: { [weak self] in self?.choose($0) })
+        .environment(\.showHint) { [weak self] in self?.showHint($0, for: $1) }
         if let modeBar {
-            modeBar.rootView = menu
+            modeBar.rootView = AnyView(menu)
         } else {
-            let bar = NSHostingView(rootView: menu)
+            let bar = NSHostingView(rootView: AnyView(menu))
             bar.frame = flipped(barFrame(bar.fittingSize, around: flipped(selection), in: bounds))
             addSubview(bar)
             modeBar = bar
         }
-        styleBar?.removeFromSuperview()
-        styleBar = nil
-        if let styles = markup.styles, let modeBar {
-            let bar = NSHostingView(rootView: CaptureBar { styles })
+        let styles = markup.styles.map { styles in
+            AnyView(
+                CaptureBar { styles }
+                    .environment(\.showHint) { [weak self] in self?.showHint($0, for: $1) })
+        }
+        if let styles, let styleBar {
+            styleBar.rootView = styles
+        } else if let styles, let modeBar {
+            let bar = NSHostingView(rootView: styles)
             let size = bar.fittingSize
             // Away from the area, unless there is no room.
             let below = modeBar.frame.maxY + 6
@@ -138,8 +145,23 @@ final class SelectionView: NSView {
                 size: size)
             addSubview(bar)
             styleBar = bar
+        } else {
+            styleBar?.removeFromSuperview()
+            styleBar = nil
         }
         window?.invalidateCursorRects(for: self)
+    }
+
+    /// Pass no button once the pointer has left. Another button may have taken over by then.
+    func showHint(_ text: String, for button: NSView?) {
+        if button == nil, hint?.text != text { return }
+        hint?.label.removeFromSuperview()
+        hint = nil
+        guard let button else { return }
+        let label = NSHostingView(rootView: HintLabel(text: text))
+        label.frame = hintFrame(label.fittingSize, for: convert(button.bounds, from: button), in: bounds)
+        addSubview(label)
+        hint = (text, label)
     }
 
     /// Between this view and `barFrame`, which counts up from the bottom.
@@ -148,10 +170,11 @@ final class SelectionView: NSView {
     }
 
     private func hideModes() {
-        for view in [markup?.canvas, modeBar, styleBar] { view?.removeFromSuperview() }
+        for view in [markup?.canvas, modeBar, styleBar, hint?.label] { view?.removeFromSuperview() }
         markup = nil
         modeBar = nil
         styleBar = nil
+        hint = nil
         window?.invalidateCursorRects(for: self)
     }
 

@@ -95,6 +95,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 - An area selection stays within one display. Capeshift's own windows are not captured. Starting another capture while one is in progress returns "busy".
 - After the selection, Capture Area shows a bar next to the area. Its tools draw on the area in place, the same way as in the editor. Done (Return) shows the thumbnail, while Copy and Save finish without it. If saving is canceled, the thumbnail keeps the image. Copying text and copying to the clipboard skip the bar.
+- Pointing at a button of the bar shows what it does right away. System tooltips stay behind a panel that covers the screen.
 - Dragging again selects another area until something is drawn. A drawing also turns off scrolling captures, and stays when another app takes the keyboard. Esc discards it.
 - In a scrolling capture, the rest of the screen is dimmed and a preview of the image grows next to the area, if there is room. The user scrolls down and each newly shown part is added below the last one. No Accessibility permission is needed. Return finishes and Esc cancels while the bar has the keyboard; the buttons always work.
 - The position is found by comparing rows of pixels, without the 20 pt on the right where a scroll bar may show. If it isn't certain, nothing is added until the user goes back to the last captured part. Screens that are blank or repeat the same rows can't be passed. Content that loads late can stop the capture; going back a little resumes it, and rows shown again are updated.

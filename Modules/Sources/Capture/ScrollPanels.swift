@@ -22,7 +22,16 @@ import SwiftUI
             contentRect: barFrame(ScrollBar.size, around: area, in: screen),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         bar.end = { [weak self] in self?.end($0) }
-        bar.contentView = NSHostingView(rootView: ScrollBar { [weak self] in self?.end($0) })
+        bar.contentView = NSHostingView(
+            rootView: ScrollBar { [weak self] in self?.end($0) }
+                .environment(\.showHint) { text, button in
+                    if button == nil, status.hint?.text != text { return }
+                    status.hint = button.flatMap { button in
+                        button.window.map { window in
+                            (text, status.local(window.convertToScreen(button.convert(button.bounds, to: nil))))
+                        }
+                    }
+                })
         for panel in [shade, bar] {
             panel.level = .screenSaver
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -117,6 +126,8 @@ private final class BarPanel: NSPanel {
     @Published var preview: CGImage?
     /// Whether anything was added to the first capture.
     @Published var grown = false
+    /// What the button under the pointer does, and where that button is from the top left corner of the screen.
+    @Published var hint: (text: String, button: CGRect)?
     let area: CGRect
     let screen: CGRect
 
@@ -164,6 +175,13 @@ private struct ScrollShade: View {
                     .frame(width: frame.width, height: frame.height)
                     .overlay(Rectangle().strokeBorder(.primary.opacity(0.15)))
                     .offset(x: frame.minX, y: frame.minY)
+            }
+            if let hint = status.hint {
+                let label = HintLabel(text: hint.text)
+                let place = hintFrame(
+                    NSHostingView(rootView: label).fittingSize, for: hint.button,
+                    in: CGRect(origin: .zero, size: status.screen.size))
+                label.offset(x: place.minX, y: place.minY)
             }
         }
         .frame(width: status.screen.width, height: status.screen.height, alignment: .topLeading)

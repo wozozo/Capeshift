@@ -1,3 +1,4 @@
+import ImageAccess
 import SwiftUI
 
 struct ToolPicker: View {
@@ -45,17 +46,17 @@ struct HistoryButtons: View {
     let canvas: AnnotationCanvas
 
     var body: some View {
-        step("Undo", "arrow.uturn.backward", enabled: session.history.canUndo) { canvas.undo() }
-        step("Redo", "arrow.uturn.forward", enabled: session.history.canRedo) { canvas.redo() }
+        step("Undo", "Undo (⌘Z)", "arrow.uturn.backward", enabled: session.history.canUndo) { canvas.undo() }
+        step("Redo", "Redo (⇧⌘Z)", "arrow.uturn.forward", enabled: session.history.canRedo) { canvas.redo() }
     }
 
     private func step(
-        _ title: String, _ symbol: String, enabled: Bool, action: @escaping () -> Void
+        _ title: String, _ help: String, _ symbol: String, enabled: Bool, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol).frame(width: 28, height: 26).contentShape(.rect)
         }
-        .disabled(!enabled).opacity(enabled ? 1 : 0.35).help(title).accessibilityLabel(title)
+        .disabled(!enabled).opacity(enabled ? 1 : 0.35).hint(help).accessibilityLabel(title)
     }
 }
 
@@ -72,7 +73,7 @@ private struct Choice<Content: View>: View {
                 .background(selected ? Color.accentColor.opacity(0.28) : .clear, in: .rect(cornerRadius: 6))
                 .contentShape(.rect)
         }
-        .help(help).accessibilityLabel(label).accessibilityAddTraits(selected ? .isSelected : [])
+        .hint(help).accessibilityLabel(label).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

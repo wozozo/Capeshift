@@ -461,6 +461,21 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertNil(markup.styles)
             markup.choose(.arrow)
             XCTAssertNotNil(markup.styles)
+            // ボタンの説明は画面の中に出て、次のボタンに移った後の「離れた」通知では消えない
+            let bar = try XCTUnwrap(drawing.subviews.last)
+            let shown = drawing.subviews.count
+            drawing.showHint("Pen", for: bar)
+            drawing.showHint("Arrow", for: bar)
+            drawing.showHint("Pen", for: nil)
+            XCTAssertEqual(drawing.subviews.count, shown + 1)
+            XCTAssertTrue(drawing.bounds.contains(try XCTUnwrap(drawing.subviews.last).frame))
+            drawing.showHint("Arrow", for: nil)
+            XCTAssertEqual(drawing.subviews.count, shown)
+            let label = CGSize(width: 90, height: 24)
+            let display = CGRect(x: 0, y: 0, width: 800, height: 600)
+            XCTAssertEqual(
+                hintFrame(label, for: CGRect(x: 770, y: 560, width: 28, height: 26), in: display),
+                CGRect(x: 706, y: 528, width: 90, height: 24))
             markup.choose(.blackOut)
             let canvas = try XCTUnwrap(hit(middle) as? AnnotationCanvas)
             for (type, point) in [
