@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 struct MouseState {
@@ -26,14 +27,19 @@ struct ScrollAxis {
     private var smoothingReports = false
     private var last = 0.0
     private var pending = 0.0
+    private(set) var modifiers: CGEventFlags = []
     private var sign = 0.0
 
     init(_ wheel: Wheel) { self.wheel = wheel }
 
-    mutating func move(_ amount: Double, at now: Double, settings: MouseScroll, resolution: Double = 1) {
+    mutating func move(
+        _ amount: Double, at now: Double, settings: MouseScroll, resolution: Double = 1, modifiers: CGEventFlags = []
+    ) {
         guard amount != 0 else { return }
         let elapsed = now - last
-        if amount * sign < 0 {
+        // Do not carry momentum or acceleration from scrolling into zoom, or vice versa.
+        if amount * sign < 0 || modifiers != self.modifiers {
+            self.modifiers = modifiers
             pending = 0
             samples.removeAll(keepingCapacity: true)
         }
@@ -93,7 +99,7 @@ final class MouseSession: Thread {
     enum Event {
         case state(MouseState)
         case press(MouseButton, MouseConfiguration)
-        case scroll(Int32, Int32, MouseConfiguration)
+        case scroll(Int32, Int32, CGEventFlags, MouseConfiguration)
         case finished(MouseRecovery, Error?)
     }
     private let lock = NSLock()
@@ -109,6 +115,7 @@ final class MouseSession: Thread {
     private let output: (Event) -> Void
     private var edges = MouseEdges()
     private var presses = [(MouseButton, MouseConfiguration)]()
+    static let scrollModifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
     private var vertical = ScrollAxis(.vertical)
     private var horizontal = ScrollAxis(.thumb)
     private var applied: MouseConfiguration?
@@ -264,7 +271,7 @@ final class MouseSession: Thread {
             if time >= frame {
                 let y = vertical.take(smooth: config.settings.vertical.smooth)
                 let x = horizontal.take(smooth: config.settings.horizontal.smooth)
-                if x != 0 || y != 0 { output(.scroll(y, x, config)) }
+                if x != 0 || y != 0 { output(.scroll(y, x, vertical.modifiers, config)) }
                 frame += interval
                 if frame <= time { frame = time + interval }
             }
@@ -341,7 +348,9 @@ final class MouseSession: Thread {
         case 0x2121 where config.settings.vertical.enabled:
             let delta = Double(Int16(truncatingIfNeeded: data.word(1)))
             let resolution = data[0] & 16 == 0 ? 1 : multiplier
-            vertical.move(delta / resolution, at: now, settings: config.settings.vertical, resolution: resolution)
+            vertical.move(
+                delta / resolution, at: now, settings: config.settings.vertical, resolution: resolution,
+                modifiers: CGEventSource.flagsState(.combinedSessionState).intersection(Self.scrollModifiers))
         case 0x2150 where config.settings.horizontal.enabled:
             let delta = Double(Int16(truncatingIfNeeded: data.word(0)))
             horizontal.move(delta * thumbScale, at: now, settings: config.settings.horizontal)

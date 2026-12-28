@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import CommandAPI
+import IOKit.hidsystem
 
 @MainActor public final class MouseController: ObservableObject {
     @Published private(set) var preferences: MousePreferences
@@ -296,17 +297,35 @@ import CommandAPI
                 default: break
                 }
             }
-        case .scroll(let y, let x, let input):
+        case .scroll(let y, let x, let modifiers, let input):
             guard canSend(input) else { return }
             let flags = CGEventSource.flagsState(.combinedSessionState)
-            Self.scrollEvents(y: y, x: x, discrete: input.settings.vertical.discrete == true) { event in
-                event.flags = flags
-                event.post(tap: .cgSessionEventTap)
-            }
+            // Discard delayed vertical motion if the keys changed since the wheel report.
+            let vertical = flags.intersection(MouseSession.scrollModifiers) == modifiers ? y : 0
+            guard vertical != 0 || x != 0 else { return }
+            let zoom = vertical != 0 && !modifiers.isEmpty ? Self.scrollZoomModifiers() : []
+            Self.scrollEvents(
+                y: vertical, x: x, settings: input.settings.vertical, flags: flags, zoomModifiers: zoom
+            ) { $0.post(tap: .cgSessionEventTap) }
         }
     }
 
-    static func scrollEvents(y: Int32, x: Int32, discrete: Bool, send: (CGEvent) -> Void) {
+    static func scrollZoomModifiers() -> CGEventFlags {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != 0 else { return [] }
+        defer { IOObjectRelease(service) }
+        let parameters = IORegistryEntryCreateCFProperty(
+            service, kIOHIDParametersKey as CFString, nil, 0
+        )?.takeRetainedValue() as? [String: Any]
+        return CGEventFlags(rawValue: parameters?[kIOHIDScrollZoomModifierMaskKey] as? UInt64 ?? 0)
+    }
+
+    static func scrollEvents(
+        y: Int32, x: Int32, settings: MouseScroll, flags: CGEventFlags, zoomModifiers: CGEventFlags, send: (CGEvent) -> Void
+    ) {
+        let discrete = settings.discrete == true
+        let required = zoomModifiers.intersection(MouseSession.scrollModifiers)
+        let zoom = !required.isEmpty && flags.intersection(MouseSession.scrollModifiers) == required
         func emit(_ vertical: Int32, _ horizontal: Int32, asLines: Bool) {
             guard let event = CGEvent(
                 scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
@@ -314,11 +333,15 @@ import CommandAPI
             else { return }
             // Keep Quartz's fractional line delta for movements smaller than one line.
             if asLines { event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0) }
+            event.flags = flags
+            // Diverted wheel reports bypass the HID system's conversion to screen zoom.
+            if zoom && vertical != 0 { event.type = CGEventType(rawValue: UInt32(NX_ZOOM))! }
             send(event)
         }
         // The continuous flag applies to the entire event, including the thumb wheel.
-        if discrete && y != 0 {
-            emit(y, 0, asLines: true)
+        if (discrete || zoom) && y != 0 {
+            // Zoom follows the physical wheel, independent of the scroll direction preference.
+            emit(zoom && settings.reversed ? -y : y, 0, asLines: discrete)
             if x != 0 { emit(0, x, asLines: false) }
         } else {
             emit(y, x, asLines: false)

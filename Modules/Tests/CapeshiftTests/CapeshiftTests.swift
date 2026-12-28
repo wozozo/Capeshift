@@ -3942,6 +3942,11 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(axis.take(smooth: true), 14)
         axis.move(-1, at: 2, settings: p.vertical)
         XCTAssertEqual(axis.take(smooth: false), -36)
+        axis = ScrollAxis(.vertical)
+        axis.move(1, at: 3, settings: p.vertical, modifiers: .maskControl)
+        XCTAssertEqual(axis.take(smooth: true), 23)
+        axis.move(1, at: 3.01, settings: p.vertical)
+        XCTAssertEqual(axis.take(smooth: false), 36)
 
         func travel(_ count: Int, spacing: Double, smooth: Bool = true) -> Int {
             var wheel = ScrollAxis(.vertical)
@@ -3993,13 +3998,33 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(pixels(-3, boosted), pixels(-3, fast))
 
         var events = [NSEvent]()
-        MouseController.scrollEvents(y: -5, x: 7, discrete: true) { events.append(NSEvent(cgEvent: $0)!) }
+        MouseController.scrollEvents(y: -5, x: 7, settings: .steerMouseVertical, flags: .maskControl, zoomModifiers: []) {
+            events.append(NSEvent(cgEvent: $0)!)
+        }
         XCTAssertEqual(events.map(\.hasPreciseScrollingDeltas), [false, true])
         XCTAssertEqual(events.map(\.scrollingDeltaY), [-0.5, 0])
         XCTAssertEqual(events.map(\.scrollingDeltaX), [0, 7])
         events.removeAll()
-        MouseController.scrollEvents(y: -5, x: 7, discrete: false) { events.append(NSEvent(cgEvent: $0)!) }
+        MouseController.scrollEvents(
+            y: -5, x: 7, settings: fast, flags: [.maskControl, .maskShift], zoomModifiers: .maskControl
+        ) {
+            events.append(NSEvent(cgEvent: $0)!)
+        }
+        XCTAssertEqual(events.map(\.type), [.scrollWheel])
         XCTAssertEqual(events.map(\.scrollingDeltaY), [-5])
+
+        for settings in [fast, .steerMouseVertical] {
+            for direction in [-1.0, 1.0] {
+                var output = [CGEvent]()
+                MouseController.scrollEvents(
+                    y: pixels(direction, settings), x: 7, settings: settings,
+                    flags: [.maskControl, .maskAlphaShift], zoomModifiers: .maskControl
+                ) { output.append($0) }
+                XCTAssertEqual(output.map(\.type), [CGEventType(rawValue: UInt32(NX_ZOOM))!, .scrollWheel])
+                let delta = output.first?.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+                XCTAssertEqual(delta?.signum(), Int64(direction))
+            }
+        }
 
         final class Device: MouseHardware {
             var dpi = 1000
