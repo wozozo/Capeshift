@@ -2153,6 +2153,23 @@ final class CapeshiftTests: XCTestCase {
         host.rootView = TextPreview(text: text + "別")
         host.layoutSubtreeIfNeeded()
         XCTAssertLessThan(view.visibleRect.minY, 100)
+
+        // 回答の続きが届いても、読んでいる位置から動かさない
+        func answer(_ count: Int) -> TextPreview {
+            let text = String(repeating: "- **要点** 二行以上に折り返す長さの説明文を、ここに書いておく\n", count: count)
+            return TextPreview(answerText(text, markdown: true), inset: .zero, selectable: true)
+        }
+        let answers = NSHostingView(rootView: answer(300))
+        answers.frame = host.frame
+        answers.layoutSubtreeIfNeeded()
+        let reading = try XCTUnwrap(find(answers))
+        reading.layoutManager?.ensureLayout(for: try XCTUnwrap(reading.textContainer))
+        reading.scroll(CGPoint(x: 0, y: reading.frame.height - 200))
+        let line = reading.visibleRect.minY
+        XCTAssertGreaterThan(line, 10_000)
+        answers.rootView = answer(301)
+        answers.layoutSubtreeIfNeeded()
+        XCTAssertEqual(reading.visibleRect.minY, line)
     }
 
     @MainActor func testPanelReturnsFocus() throws {

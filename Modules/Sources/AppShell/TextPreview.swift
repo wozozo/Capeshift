@@ -49,7 +49,8 @@ struct TextPreview: NSViewRepresentable {
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets.bottom = PaletteBar.space
         if let view = scroll.documentView as? NSTextView {
-            view.layoutManager?.allowsNonContiguousLayout = true
+            // Fast for long entries, but the height shrinks for a moment when the text changes, which moves the place.
+            view.layoutManager?.allowsNonContiguousLayout = !selectable
             view.isEditable = false
             view.isSelectable = selectable
             // Copies the selection without its fonts and colors.
