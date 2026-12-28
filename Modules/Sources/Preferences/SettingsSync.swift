@@ -106,6 +106,8 @@ struct SyncState: Codable {
 
     /// What this Mac syncs. The first version had no choice.
     var selected: Set<SyncProfile.Section>?
+    /// Whether this Mac syncs chats. They have files of their own.
+    var chats: Bool?
     var connection: Connection?
     var groups = [String: History]()
 
@@ -154,9 +156,18 @@ struct SyncState: Codable {
     @Published private(set) var selected = SyncProfile.Section.initial
     @Published public private(set) var generation = 0
 
+    /// Exchanges the chats with the folder at the URL, and returns a note to show with the settings.
+    public var exchangeChats: @MainActor (URL) async throws -> String? = { _ in nil }
+    @Published private(set) var syncsChats = false
+    @Published private(set) var chatNote: String?
+    @Published private(set) var exchangingChats = false
+    private var needsChats = false
+
     var connected: Bool { path != nil }
+    /// Whether chats reach other Macs now.
+    public var sharesChats: Bool { connected && syncsChats }
     var selectedTitles: String {
-        SyncProfile.Section.allCases.filter(selected.contains).map(\.title).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        (SyncProfile.Section.allCases.filter(selected.contains).map(\.title) + (syncsChats ? ["Chats"] : [])).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
     }
     /// The review to show now. Editing has to finish before settings can be replaced.
     var decision: Review? { editing || postponed ? nil : review }
@@ -270,6 +281,7 @@ struct SyncState: Codable {
                 throw Failure.message("Invalid local sync state.")
             }
             selected = state.selected ?? SyncProfile.Section.initial
+            syncsChats = state.chats ?? false
             let volume = try? URL.homeDirectory.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
             let previousVolume = state.volume
             state.identifyVolume(volume)
@@ -463,11 +475,50 @@ struct SyncState: Codable {
             try persist(next)
             problem = nil
             review = nil
+            chatNote = nil
             updateConnection()
         } catch { problem = error.localizedDescription }
     }
 
+    /// Chats have no conflicts to review, so they don’t wait for the settings.
+    public func chatsChanged() {
+        guard available, sharesChats else { return }
+        needsChats = true
+        guard !exchangingChats else { return }
+        exchangingChats = true
+        Task {
+            while needsChats, syncsChats, let connection = state.connection {
+                needsChats = false
+                let note: String?
+                do {
+                    let url = try await Task.detached {
+                        try SyncFolder(bookmark: connection.bookmark).chats(in: connection.group)
+                    }.value
+                    note = try await exchangeChats(url)
+                } catch { note = error.localizedDescription }
+                // Sync may have been turned off meanwhile.
+                if sharesChats { chatNote = note }
+            }
+            exchangingChats = false
+        }
+    }
+
+    /// Chooses whether this Mac syncs chats. The ones that are in the folder stay there.
+    func setSyncsChats(_ on: Bool) {
+        guard available, !busy else { return }
+        var next = state
+        next.chats = on
+        do { try persist(next) } catch {
+            problem = error.localizedDescription
+            return
+        }
+        syncsChats = on
+        chatNote = nil
+        chatsChanged()
+    }
+
     public func check() {
+        chatsChanged()
         guard let connection = state.connection, available, review == nil else { return }
         if busy { needsCheck = true; return }
         perform { [self] in

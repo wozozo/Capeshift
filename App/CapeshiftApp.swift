@@ -510,6 +510,8 @@ struct CapeshiftApp: App {
             self?.sync.changed()
         }
         chats = ChatLibrary(assistant, files: ChatFiles())
+        chats.changed = { [weak self] in self?.sync.chatsChanged() }
+        sync.exchangeChats = { [chats] in try await chats?.sync(with: $0) }
         startAICommands()
     }
 
@@ -519,7 +521,8 @@ struct CapeshiftApp: App {
             ChatView(
                 chats, assistant, render: { chatText($0, partial: $1) },
                 copy: { [weak self] text in self?.copyAnswer(text) },
-                settings: { [weak self] in self?.configure(page: .assistant) })
+                settings: { [weak self] in self?.configure(page: .assistant) },
+                syncs: { [weak self] in self?.sync.sharesChats == true })
         }
     }
 

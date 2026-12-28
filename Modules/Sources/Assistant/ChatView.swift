@@ -15,16 +15,18 @@ public struct ChatView: View {
         let render: (_ text: String, _ partial: Bool) -> NSAttributedString
         let copy: (String) -> Void
         let settings: () -> Void
+        /// Whether a deletion reaches other Macs.
+        let syncs: () -> Bool
     }
 
     public init(
         _ library: ChatLibrary, _ assistant: Assistant,
         render: @escaping (_ text: String, _ partial: Bool) -> NSAttributedString, copy: @escaping (String) -> Void,
-        settings: @escaping () -> Void
+        settings: @escaping () -> Void, syncs: @escaping () -> Bool
     ) {
         self.library = library
         self.assistant = assistant
-        actions = Actions(render: render, copy: copy, settings: settings)
+        actions = Actions(render: render, copy: copy, settings: settings, syncs: syncs)
     }
 
     public var body: some View {
@@ -47,7 +49,9 @@ public struct ChatView: View {
             presenting: deleting
         ) { chat in
             Button("Delete", role: .destructive) { library.delete(chat.id) }
-        } message: { _ in Text("This can’t be undone.") }
+        } message: { _ in
+            Text(actions.syncs() ? "This also deletes it on your other Macs. This can’t be undone." : "This can’t be undone.")
+        }
     }
 
     private var title: String { library.conversation(library.selected)?.title ?? "New Chat" }

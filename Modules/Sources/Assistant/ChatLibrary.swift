@@ -109,6 +109,49 @@ import Foundation
         changed()
     }
 
+    /// Exchanges complete turns and deletions with the chats folder that Macs share. Returns a note about files that
+    /// couldn’t be used.
+    public func sync(with url: URL) async throws -> String? {
+        try checkReadable()
+        let conversations = conversations, deleted = try files.deleted()
+        let changes = try await Task.detached {
+            try ChatFolder(url: url).exchange(conversations, deleted: deleted)
+        }.value
+        try apply(changes)
+        return note(changes)
+    }
+
+    /// One chat that can’t be saved doesn’t hold back the others.
+    private func apply(_ changes: ChatFolder.Changes) throws {
+        // The user may have deleted chats meanwhile.
+        let deleted = try files.deleted()
+        var problem: Error?
+        // A chat that is getting an answer goes the next time.
+        for id in changes.deleted where conversation(id) != nil && !running.contains(id) {
+            do {
+                try files.delete(id)
+                remove(id)
+            } catch { problem = error }
+        }
+        for (id, turns) in changes.turns where !deleted.contains(id) {
+            var next = conversation(id) ?? Conversation(id: id, turns: [])
+            next.add(turns)
+            do {
+                try files.save(next)
+                put(next)
+            } catch { problem = error }
+        }
+        if let problem { throw problem }
+    }
+
+    private func note(_ changes: ChatFolder.Changes) -> String? {
+        func files(_ count: Int) -> String { count == 1 ? "1 chat file" : "\(count) chat files" }
+        var notes = [String]()
+        if changes.unreadable > 0 { notes.append("\(files(changes.unreadable)) can’t be read.") }
+        if changes.waiting > 0 { notes.append("Waiting for \(files(changes.waiting)) to download.") }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
+    }
+
     /// Saves the question before it is sent. Returns the ID of the chat, or nil if nothing was sent.
     private func ask(_ turn: ChatTurn, in conversation: Conversation) -> UUID? {
         let id = conversation.id

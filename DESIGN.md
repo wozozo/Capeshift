@@ -29,7 +29,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Overlay | The thumbnail shown after a capture | Doesn't depend on where the capture came from |
 | Clipboard | Reading and writing the pasteboard, detecting changes, deciding what may be recorded, temporary writes and restoring | Doesn't save what it reads |
 | History | The history SQLite database, search, retention period and item limit | Doesn't touch the pasteboard |
-| Preferences | Saving and syncing settings | Each feature owns its settings types, defaults, and validation |
+| Preferences | Saving and syncing settings; where and when chats sync | Doesn't read chats. Each feature owns its settings types, defaults, and validation |
 | WindowLayout | Calculating layouts, moving windows, positions for restoring | Picks the target from the app that was active just before the command was invoked |
 | SystemCommands | Defining and running system commands | Keeps confirmation text in the definitions but doesn't show the confirmation screen |
 | Snippets | Snippets, placeholders, import, the editor | Doesn't touch the pasteboard or keys |
@@ -38,7 +38,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Browsers | Deciding where to open a link, the chooser, launching browsers | Doesn't save URLs or change Chrome's files |
 | Calculator | Expressions, units, and currencies; fetching exchange rates | The calculation functions neither use the network nor save anything |
 | Quicklinks | Registering links, replacing `{query}`, opening links | Launcher decides the ranking |
-| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, the user’s AI commands, storing the API key, settings, the chats and the content of their window | Doesn't read the selection. Saves only chats, never the text or the result of a command that isn't continued in one |
+| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, the user’s AI commands, storing the API key, settings, the chats, their files in the sync folder, and the content of their window | Doesn't read the selection. Saves only chats, never the text or the result of a command that isn't continued in one |
 | BrowserPages | Communicating with Raycast Companion, reading the text of the visible tab, settings | Doesn't save the page text. Never asks the extension to run scripts or read browsing history |
 | AppleShortcuts | Listing and running shortcuts from the Shortcuts app | Doesn't save the list or the names. Launcher decides the ranking |
 
@@ -189,7 +189,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Features that record or monitor are off by default. If a permission is denied, only the feature that needs it is disabled.
 - Key sequences, search text, images, recognized text, and the contents of the clipboard and snippets are never logged.
 - The selection or page text is sent to OpenCode Go only when a translation, summary, or AI command is run. How long the provider keeps it, and whether it may train on it, depends on the chosen model. The API key is stored in the keychain and is never included in settings, logs, or sync.
-- A chat sends its messages to the chosen model each time the user asks. Chats stay on this Mac, unencrypted, until they are deleted.
+- A chat sends its messages to the chosen model each time the user asks. Chats stay on this Mac, unencrypted, until they are deleted. They are copied to the sync folder only if the user turns that on.
 - When adding anything that sends data externally, show the destination and what will be sent before it runs.
 
 ## Saving settings
@@ -211,8 +211,8 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `rates.json` | Exchange rates | No |
 | `assistant.json` | Whether AI commands for selected text are on, the default model, the models of the built-in commands | Optional, except the on/off state |
 | `ai-commands.json` | The user's AI commands | Optional |
-| `Chats/<UUID>.json` | A chat | No |
-| `Chats/deleted.json` | The IDs of deleted chats | No |
+| `Chats/<UUID>.json` | A chat | Optional, only complete turns |
+| `Chats/deleted.json` | The IDs of deleted chats | With the chats |
 | `pages.json` | Whether reading pages is on | No |
 | `sync-state.json` | Sync folder, device ID, base version, pending changes | No |
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |
@@ -222,7 +222,7 @@ Usage counts are kept in UserDefaults, and launch at login is kept in macOS logi
 
 ## Syncing between Macs
 
-Settings are shared between Macs belonging to the same person through a dedicated folder in iCloud Drive or Dropbox. File transfer is left to those services. Sync is off by default.
+Settings and chats are shared between Macs belonging to the same person through a dedicated folder in iCloud Drive or Dropbox. File transfer is left to those services. Sync is off by default.
 
 ### Usage and checks
 
@@ -239,6 +239,7 @@ Settings are shared between Macs belonging to the same person through a dedicate
 <selected folder>/Capeshift/
   manifest.json              Format version and group UUID
   devices/<device UUID>.json Each Mac atomically updates only its own file
+  chats/                     See Chats below. It exists only once a Mac syncs chats
 ```
 
 Each device file holds one copy of the latest version of all settings. UUIDs are shortened here for illustration.
@@ -280,3 +281,19 @@ Each device file holds one copy of the latest version of all settings. UUIDs are
 - Syncing AI commands covers the models and the prompts. The API key and the switches for sending text stay on each Mac. Once a Mac turns this item on, versions that don't know it can't read its file and pause syncing until they are updated.
 - Chrome profiles are matched by display name. If there is no profile with the same name, the name is kept and links open in the default destination.
 - If the home volume changes, a new device ID is issued.
+
+### Chats
+
+```text
+chats/<chat UUID>/<turn UUID>.json   A question and its complete answer. It never changes
+chats/<chat UUID>/deleted.json       The chat was deleted
+```
+
+- Chats are off by default. The choice is kept on each Mac and isn't written to `devices/`. Turning it off leaves the chats on the Mac and in the folder.
+- Each Mac writes the turns that the folder lacks and reads the ones that it lacks. It checks when settings are checked, after an answer is complete, and after a deletion. If nothing is missing, it writes nothing. Turns that are unfinished, failed, or stopped are not written.
+- If two Macs continue the same chat, it gets the turns of both, sorted by date and then by UUID. Dates decide only the order, never which turn is kept.
+- A deletion wins over turns added at the same time. The mark is written first and then the files of the turns are removed; a turn that arrives later is removed by the Mac that finds it. A Mac that is getting an answer in the chat deletes it at the next check after the answer ends. Turns that disappear without a mark stay on the Macs that have them.
+- Copies made by the cloud service, such as `<UUID> 2.json` and `deleted 2.json`, count as the same turn or mark, because the ID is read from the start of the name.
+- Files that aren't downloaded yet are requested and read at a later check. Links, files over 10 MB, and files that are damaged or have an unknown version are skipped, counted in Settings, and never changed. Neither holds back other chats or the settings.
+- Chats sync separately from settings, so a conflict or a damaged device file doesn't stop them. They stop if `manifest.json` has another group.
+- Versions without chats pause syncing once `chats/` exists, until they are updated.

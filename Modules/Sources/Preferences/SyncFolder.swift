@@ -307,15 +307,28 @@ struct SyncFolder: Sendable {
         return files.filter { !$0.lastPathComponent.hasPrefix(".") }
     }
 
+    private func header() throws -> Manifest {
+        let header = try read(Manifest.self, from: manifest)
+        guard header.version == 1 else { throw Failure.message("Unsupported sync folder version.") }
+        return header
+    }
+
+    /// Where the chats of the group are. It doesn’t need the settings to be complete.
+    func chats(in group: UUID) throws -> URL {
+        guard try coordinate(writing: false, { try $0.header() }).group == group else {
+            throw Failure.message("This is a different sync folder.")
+        }
+        return url.appending(path: "chats")
+    }
+
     private func scan() throws -> Scan {
         let root = try children(url)
         let names = Set(root.map(\.lastPathComponent))
-        guard names.isSubset(of: ["manifest.json", "devices"]) else {
+        guard names.isSubset(of: ["manifest.json", "devices", "chats"]) else {
             throw Failure.message("Choose the complete Capeshift folder. Check for missing files or conflict copies.")
         }
-        guard names.count == 2 else { throw WaitingForFiles() }
-        let header = try read(Manifest.self, from: manifest)
-        guard header.version == 1 else { throw Failure.message("Unsupported sync folder version.") }
+        guard names.isSuperset(of: ["manifest.json", "devices"]) else { throw WaitingForFiles() }
+        let header = try header()
         let files = try children(devices).sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard !files.isEmpty else { throw WaitingForFiles() }
         guard files.count <= 128 else { throw Failure.message("Too many device files.") }
@@ -345,23 +358,24 @@ struct SyncFolder: Sendable {
 
     // Recheck the entire folder inside the write coordination before replacing our own file.
     func coordinated(_ publish: Revision? = nil, expecting expected: Scan? = nil) throws -> Scan {
+        try coordinate(writing: publish != nil) { folder in
+            let scan = try folder.scan()
+            if let publish {
+                guard expected == scan, publish.group == scan.group else {
+                    throw Failure.message("Settings changed during sync. Check again.")
+                }
+                try folder.write(publish)
+            }
+            return scan
+        }
+    }
+
+    private func coordinate<T>(writing: Bool, _ work: (SyncFolder) throws -> T) throws -> T {
         let coordinator = NSFileCoordinator()
         var error: NSError?
-        var result: Result<Scan, Error>?
-        let access: (URL) -> Void = { location in
-            result = Result {
-                let folder = SyncFolder(url: location)
-                let scan = try folder.scan()
-                if let publish {
-                    guard expected == scan, publish.group == scan.group else {
-                        throw Failure.message("Settings changed during sync. Check again.")
-                    }
-                    try folder.write(publish)
-                }
-                return scan
-            }
-        }
-        if publish != nil {
+        var result: Result<T, Error>?
+        let access: (URL) -> Void = { location in result = Result { try work(SyncFolder(url: location)) } }
+        if writing {
             coordinator.coordinate(writingItemAt: url, options: [], error: &error, byAccessor: access)
         } else {
             coordinator.coordinate(readingItemAt: url, options: [], error: &error, byAccessor: access)

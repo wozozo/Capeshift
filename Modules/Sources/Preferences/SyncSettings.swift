@@ -70,7 +70,11 @@ public struct SyncSettings: View {
                 Toggle(section.title, isOn: Binding(
                     get: { sync.selected.contains(section) }, set: { sync.select(section, $0) }))
             }
+            Toggle("Chats", isOn: Binding(get: { sync.syncsChats }, set: { sync.setSyncsChats($0) }))
+            if let note = sync.chatNote { Text(note).foregroundStyle(.secondary).textSelection(.enabled) }
             Text("Synced settings are saved as plain text, including the text of snippets, links, and AI prompts. Turn snippet expansion, key remapping, and AI commands on or off on each Mac. The API key isn’t synced. Chrome profiles are matched by name.")
+                .font(.callout).foregroundStyle(.secondary)
+            Text("Chats include the original text of answers you continued, saved as plain text. Once chats sync, update Capeshift on every Mac. Older versions pause syncing.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         // The folder being created was described with the current choice.

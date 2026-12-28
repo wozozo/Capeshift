@@ -17,7 +17,7 @@ public struct ChatFiles: Sendable {
         self.directory = directory
     }
 
-    /// Leaves out chats that can’t be read. `deleted` has the IDs of the chats that were deleted here.
+    /// Leaves out chats that can’t be read.
     func load() throws -> (conversations: [Conversation], deleted: Set<UUID>) {
         guard FileManager.default.fileExists(atPath: directory.path) else { return ([], []) }
         let deleted = try deleted()
@@ -64,7 +64,8 @@ public struct ChatFiles: Sendable {
         return try JSONDecoder().decode(Record.self, from: data).value
     }
 
-    private func deleted() throws -> Set<UUID> {
+    /// The chats that were deleted here.
+    func deleted() throws -> Set<UUID> {
         guard FileManager.default.fileExists(atPath: deletions.path) else { return [] }
         do { return try JSONDecoder().decode(Set<UUID>.self, from: Data(contentsOf: deletions)) } catch {
             throw Failure.message("Couldn’t read the list of deleted chats.")

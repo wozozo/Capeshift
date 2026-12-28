@@ -2113,6 +2113,133 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(Array(context.dropFirst(2)), ["## 要約", "詳しく"])
         XCTAssertEqual(chat(continued.id)?.turns.last?.model, model)
 
+        // 会話の同期。一つのフォルダを二台で使う
+        let shared = root.appending(path: "Shared/chats")
+        let filesA = ChatFiles(directory: root.appending(path: "A")), filesB = ChatFiles(directory: root.appending(path: "B"))
+        let macA = ChatLibrary(assistant, files: filesA), macB = ChatLibrary(assistant, files: filesB)
+        func say(_ text: String, on mac: ChatLibrary, in id: UUID?) async throws -> UUID {
+            mac.selected = id
+            mac.choose(model, for: id)
+            mac.drafts[id] = text
+            mac.send()
+            try await until { mac.running.isEmpty }
+            return try XCTUnwrap(mac.selected)
+        }
+        func turns(_ mac: ChatLibrary, _ id: UUID) -> [String]? {
+            mac.conversations.first { $0.id == id }?.turns.map(\.text)
+        }
+        func exchange(_ macs: ChatLibrary..., expecting note: String? = nil, line: UInt = #line) async throws {
+            for mac in macs {
+                let result = try await mac.sync(with: shared)
+                XCTAssertEqual(result, note, line: line)
+            }
+        }
+        func names(_ id: UUID) throws -> Set<String> {
+            Set(try manager.contentsOfDirectory(atPath: shared.appending(path: id.uuidString).path))
+        }
+        try await exchange(macA)
+        XCTAssertFalse(manager.fileExists(atPath: shared.path))  // 送るものがなければ何も作らない
+        let trip = try await say("一", on: macA, in: nil)
+        manual = true
+        macA.drafts[trip] = "失敗"
+        macA.choose(model, for: trip)
+        let pendingCount = open.count
+        macA.send()
+        try await until { open.count == pendingCount + 1 }
+        try await exchange(macA)
+        XCTAssertEqual(try names(trip).count, 1)  // 途中の回は送らない
+        open[pendingCount].finish(throwing: Failure.message("No"))
+        try await until { macA.running.isEmpty }
+        manual = false
+        try await exchange(macA, macB)
+        XCTAssertEqual(try names(trip).count, 1)  // 失敗した回も送らない
+        XCTAssertEqual(turns(macB, trip), ["一"])
+        XCTAssertEqual(try filesB.load().conversations, macB.conversations)
+        macA.retry(trip)
+        try await until { macA.running.isEmpty }
+        // 両方で続けても、同じ内容を同じ順で持つ
+        _ = try await say("B", on: macB, in: trip)
+        try await exchange(macA, macB, macA)
+        XCTAssertEqual(turns(macA, trip), ["一", "失敗", "B"])
+        XCTAssertEqual(macA.conversations, macB.conversations)
+        func stamps() throws -> [Date?] {
+            try ([shared, shared.appending(path: trip.uuidString)]
+                + names(trip).sorted().map { shared.appending(path: "\(trip.uuidString)/\($0)") })
+                .map { try manager.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+        }
+        let quiet = try stamps()
+        try await exchange(macA, macB)
+        XCTAssertEqual(try stamps(), quiet)
+
+        // 競合コピーは同じ回とみなす。壊れたものと新しい形式は数えるだけで変えない
+        let tripFolder = shared.appending(path: trip.uuidString)
+        let copied = try XCTUnwrap(names(trip).sorted().first)
+        try manager.copyItem(
+            at: tripFolder.appending(path: copied), to: tripFolder.appending(path: copied.dropLast(5) + " 2.json"))
+        let second = try await say("別の会話", on: macA, in: nil)
+        let bad = tripFolder.appending(path: UUID().uuidString + ".json")
+        try Data("{".utf8).write(to: bad)
+        var newer = turn("新しい形式", "回答", .done)
+        newer.version = 2
+        try JSONEncoder().encode(newer).write(to: tripFolder.appending(path: newer.id.uuidString + ".json"))
+        try await exchange(macA, macB, expecting: "2 chat files can’t be read.")
+        XCTAssertEqual(turns(macB, trip)?.count, 3)
+        XCTAssertEqual(turns(macB, second), ["別の会話"])
+        XCTAssertEqual(try Data(contentsOf: bad), Data("{".utf8))
+        try manager.removeItem(at: bad)
+        try manager.removeItem(at: tripFolder.appending(path: newer.id.uuidString + ".json"))
+        // 回のファイルだけが消えても、削除とはみなさない
+        try manager.removeItem(at: shared.appending(path: second.uuidString))
+        try await exchange(macB)
+        XCTAssertEqual(turns(macB, second), ["別の会話"])
+
+        // 削除は、同時に続けた分よりも優先する。回答中なら終わるまで待つ
+        manual = true
+        macB.selected = trip
+        macB.drafts[trip] = "同時"
+        macB.choose(model, for: trip)
+        let held = open.count
+        macB.send()
+        try await until { open.count == held + 1 }
+        macA.delete(trip)
+        try await exchange(macA, macB)
+        XCTAssertEqual(try names(trip), ["deleted.json"])
+        XCTAssertEqual(turns(macB, trip)?.last, "同時")
+        open[held].yield(delta("答え", #""stop""#))
+        open[held].finish()
+        try await until { macB.running.isEmpty }
+        manual = false
+        try await exchange(macB)
+        XCTAssertNil(turns(macB, trip))
+        XCTAssertEqual(try names(trip), ["deleted.json"])
+        XCTAssertNil(try filesB.load().conversations.first { $0.id == trip })
+        // 印の後に届いた回は片付ける。印の競合コピーも印として扱う
+        let straggler = turn("遅れた回", "回答", .done)
+        let stragglerFile = tripFolder.appending(path: straggler.id.uuidString + ".json")
+        try JSONEncoder().encode(straggler).write(to: stragglerFile)
+        try manager.moveItem(at: tripFolder.appending(path: "deleted.json"), to: tripFolder.appending(path: "deleted 2.json"))
+        try await exchange(macB)
+        XCTAssertFalse(manager.fileExists(atPath: stragglerFile.path))
+        XCTAssertNil(turns(macB, trip))
+        // 一度も同期していない会話の削除も伝わる
+        let unsent = try await say("すぐ消す", on: macA, in: nil)
+        macA.delete(unsent)
+        try await exchange(macA)
+        XCTAssertEqual(try names(unsent), ["deleted.json"])
+        // 読み込んでいる間に削除した会話は復活しない
+        let brief = try await say("短い", on: macA, in: nil)
+        try await exchange(macA, macB)
+        _ = try await say("続き", on: macA, in: brief)
+        try await exchange(macA)
+        async let reading = macB.sync(with: shared)
+        await Task.yield()
+        macB.delete(brief)
+        _ = try await reading
+        XCTAssertNil(turns(macB, brief))
+        XCTAssertNil(try filesB.load().conversations.first { $0.id == brief })
+        try await exchange(macB, macA)
+        XCTAssertNil(turns(macA, brief))
+
         // 履歴は日付で区切る
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
@@ -3080,9 +3207,87 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(a.shortcuts, [:])
         let updated = try SyncFolder(url: folder).coordinated()
         XCTAssertThrowsError(try SyncFolder(url: folder).coordinated(scan.revisions[0], expecting: scan))
+
+        // 会話は、選んだMacだけが、設定とは別に同期する
+        var exchanged = [URL](), refused = false
+        second.exchangeChats = { url in
+            exchanged.append(url)
+            if refused { throw Failure.message("No chats") }
+            return "Note"
+        }
+        func waitForChats() async throws {
+            for _ in 0..<500 where second.exchangingChats { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertFalse(second.syncsChats)
+        second.chatsChanged()
+        second.check()
+        try await waitForSync(second)
+        XCTAssertEqual(exchanged, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "chats").path))
+        second.setSyncsChats(true)
+        try await waitForChats()
+        XCTAssertEqual(exchanged.map(\.lastPathComponent), ["chats"])
+        XCTAssertEqual(second.chatNote, "Note")
+        // chats があっても、選んでいないMacの設定は同期できる。ほかの名前は今までどおり拒む
+        try FileManager.default.createDirectory(at: folder.appending(path: "chats"), withIntermediateDirectories: false)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(try SyncFolder(url: folder).coordinated(), updated)
+        let unknown = folder.appending(path: "other")
+        try FileManager.default.createDirectory(at: unknown, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try SyncFolder(url: folder).coordinated())
+        try FileManager.default.removeItem(at: unknown)
+        // 会話が失敗しても設定は同期し、設定が止まっても会話は同期する
+        refused = true
+        second.check()
+        try await waitForSync(second)
+        try await waitForChats()
+        XCTAssertEqual(second.chatNote, "No chats")
+        refused = false
+        let device = folder.appending(path: "devices/" + scan.revisions[0].writer + ".json")
+        let healthy = try Data(contentsOf: device)
+        try Data("{}".utf8).write(to: device)
+        exchanged = []
+        second.check()
+        try await waitForSync(second, success: false)
+        try await waitForChats()
+        XCTAssertEqual(exchanged.count, 1)
+        try healthy.write(to: device)
+        a.search = profile("google").search
+        first.check()
+        try await waitForSync(first)
+        b.search = profile("youtube").search
+        second.check()
+        try await waitForSync(second)
+        XCTAssertNotNil(second.review)
+        exchanged = []
+        second.check()
+        try await waitForChats()
+        XCTAssertEqual(exchanged.count, 1)
+        // 別の同期フォルダに入れ替わっていたら止める
+        let manifest = folder.appending(path: "manifest.json"), known = try Data(contentsOf: manifest)
+        try Data(#"{"version":1,"group":"\#(UUID())"}"#.utf8).write(to: manifest)
+        second.chatsChanged()
+        try await waitForChats()
+        XCTAssertEqual(exchanged.count, 1)
+        XCTAssertEqual(second.chatNote, "This is a different sync folder.")
+        try known.write(to: manifest)
+        // 選択はこのMacだけに残る
+        for file in try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path) {
+            let content = try String(contentsOf: folder.appending(path: "devices/" + file), encoding: .utf8)
+            XCTAssertFalse(content.contains("chats"))
+        }
+        let restarted = makeSecond()
+        restarted.start()
+        XCTAssertTrue(restarted.syncsChats)
+        second.choose(nil)
+        try await waitForSync(second)
+        second.setSyncsChats(false)
+        XCTAssertNil(second.chatNote)
+        let final = try SyncFolder(url: folder).coordinated()
         second.disconnect()
         first.disconnect()
-        XCTAssertEqual(try SyncFolder(url: folder).coordinated(), updated)
+        XCTAssertEqual(try SyncFolder(url: folder).coordinated(), final)
         try store.save("before", as: "search")
 
         // A failed change restores every file. One interrupted in the first version leaves the newer files alone.

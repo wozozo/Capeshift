@@ -21,7 +21,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 - **YouTube summaries**: summarize the video open in Chrome or Safari from its captions, with key points and quotes (needs the same extension and API key)
 - **Links and meetings**: open links in a browser or Chrome profile based on rules, see your next event, and join meetings
 - **System commands**: appearance, sleep, screen lock, volume, media playback, Trash, and more
-- **Import and sync**: import from Raycast, and sync settings between Macs through a folder in iCloud Drive or Dropbox
+- **Import and sync**: import from Raycast, and sync settings and chats between Macs through a folder in iCloud Drive or Dropbox
 
 ## Build
 
@@ -71,7 +71,7 @@ Searching and opening apps need no permissions. Capeshift asks for the others wh
 - Web searches open in your browser only when you run them. Nothing is sent while you type.
 - Exchange rates are fetched from the European Central Bank only when you type a currency conversion. Amounts and input are never sent.
 - Translation, summaries, and your AI commands send the text you selected, or the text of the open page, to the model you choose through OpenCode Go, only when you run it. How long the provider keeps it, and whether it may train on it, [depends on the model](https://opencode.ai/docs/go/#privacy). The default is Muse Ember 1.1, which keeps it for 30 days and doesn’t train on it. Settings shows this for each model and gets the list of models from OpenCode Go when you open the AI page. Your API key is stored in the macOS keychain and never synced.
-- AI Chat sends the whole chat to the model you choose each time you send a message. Chats are saved on your Mac until you delete them. A chat that continues an answer includes the original text.
+- AI Chat sends the whole chat to the model you choose each time you send a message. Chats are saved on your Mac until you delete them. A chat that continues an answer includes the original text. If you choose to sync chats, they are also saved as plain text in your sync folder, and deleting one deletes it on your other Macs.
 - Clipboard history, snippets, chats, the prompts of your AI commands, and synced settings are **not encrypted**. A password that isn't marked as sensitive may be saved in the history.
 
 Settings and history are stored in `~/Library/Application Support/Capeshift/`.
