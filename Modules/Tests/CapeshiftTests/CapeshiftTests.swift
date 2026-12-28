@@ -2705,6 +2705,87 @@ final class CapeshiftTests: XCTestCase {
         let rest = try XCTUnwrap(requests.last?["messages"] as? [[String: Any]]).compactMap { ($0["content"] as? String)?.count }.reduce(0, +)
         XCTAssertLessThanOrEqual(rest + definitions.count, 4000)
 
+        // 答えを待つ質問は、会話ごとに持つ
+        tooled = makeTools()
+        await tooled.refreshModels()
+        try allowSearch(tooled)
+        let waitingFiles = ChatFiles(directory: root.appending(path: "Waiting"))
+        let asker = ChatLibrary(tooled, files: waitingFiles)
+        func start(_ text: String) async throws -> UUID {
+            asker.selected = nil
+            asker.choose(model, for: nil)
+            asker.drafts[nil] = text
+            asker.send()
+            let id = try XCTUnwrap(asker.selected)
+            try await until { asker.questions[id] != nil }
+            return id
+        }
+        func last(_ id: UUID) -> ChatTurn? { asker.conversations.first { $0.id == id }?.turns.last }
+        script = [calling(toSearch, end), calling(toAsk, end), calling(toAsk, end), answered]
+        let left = try await start("左"), right = try await start("右")
+        let ofLeft = try XCTUnwrap(asker.questions[left])
+        XCTAssertEqual(ofLeft.options, ["A", "B"])
+        XCTAssertEqual(asker.running, [left, right])
+        asker.drafts[left] = "次の質問"
+        asker.replies[left] = "書きかけ"
+        asker.replies[right] = "右の答え"
+        asker.answer(ofLeft.id, in: left, with: " \n")
+        asker.answer(ofLeft.id, in: right, with: "混ざる")  // 別の会話の質問には答えられない
+        XCTAssertNotNil(asker.questions[left])
+        XCTAssertNotNil(asker.questions[right])
+        // 終了しても、途中だったと分かる
+        XCTAssertEqual(try waitingFiles.load().conversations.first { $0.id == left }?.turns[0].problem, "Capeshift quit before the answer was complete.")
+        asker.answer(ofLeft.id, in: left, with: " A ")
+        XCTAssertNil(asker.questions[left])
+        XCTAssertNil(asker.replies[left])
+        asker.answer(ofLeft.id, in: left, with: "B")  // 二度目は何もしない
+        try await until { asker.running == [right] }
+        XCTAssertEqual(last(left)?.state, .done)
+        XCTAssertEqual(last(left)?.answer, "結果")
+        XCTAssertEqual(last(left)?.steps?.last?.answer, "A")
+        XCTAssertEqual(try results().last, "The user answered: A")
+        XCTAssertEqual(asker.drafts[left], "次の質問")
+        XCTAssertEqual(asker.replies[right], "右の答え")
+        // 閉じても回答は続く
+        asker.answer(try XCTUnwrap(asker.questions[right]?.id), in: right, with: nil)
+        try await until { asker.running.isEmpty }
+        XCTAssertEqual(last(right)?.state, .done)
+        XCTAssertEqual(last(right)?.steps?.last?.dismissed, true)
+        // 検索結果の本文は保存せず、記録は保存と同期で残る
+        XCTAssertTrue(asker.conversations.contains { $0.turns.contains { $0.steps?.first?.sources?.count == 1 } })
+        XCTAssertEqual(try waitingFiles.load().conversations.map(\.turns).flatMap { $0 }.map(\.steps).count, 2)
+        for id in [left, right] {
+            XCTAssertEqual(try waitingFiles.load().conversations.first { $0.id == id }?.turns.last, last(id))
+            let saved = try String(contentsOf: root.appending(path: "Waiting/\(id.uuidString).json"), encoding: .utf8)
+            XCTAssertFalse(saved.contains("長"))
+        }
+        let toolShare = root.appending(path: "Tools/chats")
+        _ = try await asker.sync(with: toolShare)
+        let other = ChatLibrary(tooled, files: ChatFiles(directory: root.appending(path: "Other")))
+        _ = try await other.sync(with: toolShare)
+        XCTAssertEqual(other.conversations.first { $0.id == left }?.turns.last?.steps, last(left)?.steps)
+
+        // 止めるか削除すれば待つのをやめ、その後は何も送らない
+        script = [calling(toAsk, end)]
+        let stopping = try await start("止める"), deleting = try await start("消す")
+        let requestCount = requests.count
+        asker.stop(stopping)
+        asker.delete(deleting)
+        try await until { asker.running.isEmpty }
+        XCTAssertEqual(asker.questions, [:])
+        XCTAssertEqual(last(stopping)?.state, .stopped)
+        XCTAssertEqual(last(stopping)?.steps?.map(\.text), ["Who?"])
+        XCTAssertNil(last(deleting))
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(requests.count, requestCount)
+        // やり直すと、前の記録は残らない
+        script = [answered]
+        asker.retry(stopping)
+        XCTAssertNil(last(stopping)?.steps)
+        try await until { asker.running.isEmpty }
+        XCTAssertEqual(last(stopping)?.state, .done)
+        XCTAssertNil(last(stopping)?.steps)
+
         // 変換を確定する↩では送信しない
         let enter = #selector(NSResponder.insertNewline(_:))
         for (command, shift, composing, expected) in [

@@ -10,6 +10,10 @@ import Foundation
     @Published private(set) var running = Set<UUID>()
     /// The text that isn’t sent yet, by chat.
     @Published var drafts = [UUID?: String]()
+    /// The questions that wait for the user, by chat.
+    @Published private(set) var questions = [UUID: ChatQuestion]()
+    /// The answers that the user is typing to them, by chat.
+    @Published var replies = [UUID: String]()
     /// Goes up when the user is about to type, so that the composer takes the keyboard.
     @Published private(set) var focus = 0
     /// Why the last action failed.
@@ -27,6 +31,8 @@ import Foundation
     private let assistant: Assistant
     private let files: ChatFiles
     private var tasks = [UUID: Task<Void, Never>]()
+    /// Where the answers to the questions go.
+    private var waits = [UUID: AsyncStream<String?>.Continuation]()
     /// Why the chats couldn’t be read. Nothing is changed then.
     private var unreadable: String?
 
@@ -103,6 +109,32 @@ import Foundation
     }
 
     func stop(_ id: UUID) { tasks[id]?.cancel() }
+
+    /// Nil closes the question without an answer. Does nothing if it isn’t waiting anymore or if the answer is blank.
+    func answer(_ question: ChatQuestion.ID, in chat: UUID, with text: String?) {
+        let text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard questions[chat]?.id == question, text != "" else { return }
+        waits[chat]?.yield(text)
+        endQuestion(in: chat)
+    }
+
+    private func wait(for question: ChatQuestion, in chat: UUID) async throws -> String? {
+        // A stream also ends when the task is cancelled.
+        let (stream, continuation) = AsyncStream.makeStream(of: String?.self)
+        waits[chat] = continuation
+        questions[chat] = question
+        defer { endQuestion(in: chat) }
+        var answers = stream.makeAsyncIterator()
+        let answer = await answers.next()
+        try Task.checkCancellation()
+        return answer ?? nil
+    }
+
+    private func endQuestion(in chat: UUID) {
+        waits.removeValue(forKey: chat)?.finish()
+        questions[chat] = nil
+        replies[chat] = nil
+    }
 
     func delete(_ id: UUID) {
         do {
@@ -191,12 +223,14 @@ import Foundation
             let result: Result<String, Error>
             do {
                 result = .success(
-                    try await assistant.reply(to: turn, after: earlier, session: id, progress: { [weak self] text, steps in
-                        self?.update(turn.id, in: id) {
-                            $0.answer = text
-                            $0.steps = steps.isEmpty ? nil : steps
-                        }
-                    }))
+                    try await assistant.reply(to: turn, after: earlier, session: id,
+                        ask: { try await self.wait(for: $0, in: id) },
+                        progress: { text, steps in
+                            self.update(turn.id, in: id) {
+                                $0.answer = text
+                                $0.steps = steps.isEmpty ? nil : steps
+                            }
+                        }))
             } catch { result = .failure(error) }
             finish(turn.id, in: id, result)
         }
@@ -245,6 +279,7 @@ import Foundation
 
     private func remove(_ id: UUID) {
         tasks.removeValue(forKey: id)?.cancel()
+        endQuestion(in: id)
         running.remove(id)
         drafts[id] = nil
         choices[id] = nil
