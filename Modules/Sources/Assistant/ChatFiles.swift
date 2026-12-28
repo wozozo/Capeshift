@@ -24,7 +24,8 @@ public struct ChatFiles: Sendable {
         let conversations = try FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil
         ).compactMap { file -> Conversation? in
-            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !deleted.contains(id),
+            // Such as a copy that the user keeps.
+            guard file.pathExtension == "json", let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !deleted.contains(id),
                 var conversation = try? read(file), conversation.id == id
             else { return nil }
             for turn in conversation.turns where turn.state == .running {
@@ -48,10 +49,14 @@ public struct ChatFiles: Sendable {
         try write(Record(value: conversation), to: file)
     }
 
-    /// Remembers the deletion first, so that the chat can’t come back from another Mac.
-    func delete(_ id: UUID) throws {
+    /// Remembers that the chat is deleted, so that it isn’t loaded again and can’t come back from another Mac.
+    func markDeleted(_ id: UUID) throws {
         let deleted = try deleted()
-        if !deleted.contains(id) { try write(deleted.union([id]).sorted { $0.uuidString < $1.uuidString }, to: deletions) }
+        guard !deleted.contains(id) else { return }
+        try write(deleted.union([id]).sorted { $0.uuidString < $1.uuidString }, to: deletions)
+    }
+
+    func removeFile(_ id: UUID) throws {
         let file = file(id)
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
     }

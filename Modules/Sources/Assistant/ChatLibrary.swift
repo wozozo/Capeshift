@@ -51,7 +51,7 @@ import Foundation
     /// The last three models that chats used.
     var recentModels: [ModelChoice] {
         var result = [ModelChoice]()
-        for turn in conversations.lazy.flatMap({ $0.turns.reversed() }) where !result.contains(where: { $0.id == turn.model.id }) {
+        for turn in conversations.flatMap(\.turns).sorted(by: { $0.date > $1.date }) where !result.contains(where: { $0.id == turn.model.id }) {
             result.append(turn.model)
             if result.count == 3 { break }
         }
@@ -89,9 +89,8 @@ import Foundation
     func delete(_ id: UUID) {
         do {
             try checkReadable()
-            try files.delete(id)
-        } catch { return issue = error.localizedDescription }
-        remove(id)
+            try erase(id)
+        } catch { issue = error.localizedDescription }
         changed()
     }
 
@@ -129,8 +128,7 @@ import Foundation
         // A chat that is getting an answer goes the next time.
         for id in changes.deleted where conversation(id) != nil && !running.contains(id) {
             do {
-                try files.delete(id)
-                remove(id)
+                try erase(id)
             } catch { problem = error }
         }
         for (id, turns) in changes.turns where !deleted.contains(id) {
@@ -231,6 +229,13 @@ import Foundation
         choices[id] = nil
         conversations.removeAll { $0.id == id }
         if selected == id { selected = nil }
+    }
+
+    /// The chat is gone once the deletion is saved, even if its file can’t be removed.
+    private func erase(_ id: UUID) throws {
+        try files.markDeleted(id)
+        remove(id)
+        try files.removeFile(id)
     }
 
     private func sort() { conversations.sort { ($0.updated, $0.id.uuidString) > ($1.updated, $1.id.uuidString) } }

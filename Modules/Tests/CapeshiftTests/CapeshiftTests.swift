@@ -2263,6 +2263,47 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(turns(macB, outgoing), ["Aから"])
         XCTAssertEqual(try names(stuck), ["deleted.json"])
 
+        // 壊れた印や新しい形式の印では消さない。印があっても、回のファイル以外は消さない
+        let kept = try await say("残す", on: macA, in: nil)
+        try await exchange(macA, macB)
+        let mark = shared.appending(path: "\(kept.uuidString)/deleted.json")
+        for content in ["{", #"{"version":2}"#] {
+            try Data(content.utf8).write(to: mark)
+            try await exchange(macB, expecting: "1 chat file can’t be read.")
+            XCTAssertEqual(turns(macB, kept), ["残す"])
+            XCTAssertEqual(try names(kept).count, 2)
+        }
+        try manager.removeItem(at: mark)
+        let odd = shared.appending(path: "\(kept.uuidString)/\(UUID().uuidString).json")
+        try manager.createDirectory(at: odd, withIntermediateDirectories: false)
+        macA.delete(kept)
+        try await exchange(macA, macB)
+        XCTAssertNil(turns(macB, kept))
+        XCTAssertEqual(try names(kept), ["deleted.json", odd.lastPathComponent])
+
+        // 会話のファイルの控えがあっても、同じ会話を二度読まない
+        let once = try await say("一度だけ", on: macA, in: nil)
+        let own = root.appending(path: "A/\(once.uuidString).json"), backup = own.deletingPathExtension().appendingPathExtension("bak")
+        try manager.copyItem(at: own, to: backup)
+        XCTAssertEqual(try filesA.load().conversations.filter { $0.id == once }.count, 1)
+        try manager.removeItem(at: backup)
+        // ファイルを消せなくても、削除を記録したら会話は残さない
+        try manager.setAttributes([.immutable: true], ofItemAtPath: own.path)
+        defer { try? manager.setAttributes([.immutable: false], ofItemAtPath: own.path) }
+        macA.delete(once)
+        XCTAssertNil(turns(macA, once))
+        XCTAssertNotNil(macA.issue)
+        XCTAssertTrue(try filesA.deleted().contains(once))
+
+        // 最近使ったモデルは、会話をまたいで使った順に並ぶ
+        let usage = ChatFiles(directory: root.appending(path: "Usage"))
+        func used(_ name: String, _ date: Double) -> ChatTurn {
+            ChatTurn(id: UUID(), date: Date(timeIntervalSince1970: date), model: ModelChoice(id: name, name: name), text: name, state: .done)
+        }
+        try usage.save(Conversation(turns: [used("a", 1), used("b", 2), used("d", 9)]))
+        try usage.save(Conversation(turns: [used("c", 5)]))
+        XCTAssertEqual(ChatLibrary(assistant, files: usage).recentModels.map(\.id), ["d", "c", "b"])
+
         // 履歴は日付で区切る
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
