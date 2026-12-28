@@ -166,8 +166,9 @@ private final class EditorPanel: NSPanel {
 
 private struct CanvasView: NSViewRepresentable {
     let canvas: AnnotationCanvas
-    func makeNSView(context: Context) -> AnnotationCanvas { canvas }
-    func updateNSView(_ view: AnnotationCanvas, context: Context) {}
+    let image: CGSize
+    func makeNSView(context: Context) -> CanvasScroller { CanvasScroller(canvas, image: image) }
+    func updateNSView(_ view: CanvasScroller, context: Context) {}
 }
 
 private struct EditorView: View {
@@ -218,7 +219,7 @@ private struct EditorView: View {
             }
             .buttonStyle(.plain).padding(.horizontal, 12).frame(height: Self.bars / 2)
             Divider()
-            CanvasView(canvas: canvas).background(Color(nsColor: .underPageBackgroundColor))
+            CanvasView(canvas: canvas, image: session.frame.pointSize).background(Color(nsColor: .underPageBackgroundColor))
             Divider()
             HStack {
                 Button("Cancel", action: cancel)

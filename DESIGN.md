@@ -100,6 +100,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - A scrolling capture stops growing at 30,000 pixels and keeps what it has. A fixed header is kept once. Leave fixed sidebars and footers, and headers that appear only after scrolling, out of the selection; otherwise the capture stops growing.
 - If something else is copied during text recognition or editing, the newer copy is kept.
 - An image is released when its last reference goes away. Once a thumbnail is closed, an unsaved image is gone.
+- The editor shows the whole image. If that would make it less than half as large as fitting it to the width, it is fitted to the width and scrolls instead.
 - Drawn content is flattened, and the original image is not included in the output. Mosaic can sometimes be reversed, so use blackout for sensitive information.
 
 ### Windows and system commands

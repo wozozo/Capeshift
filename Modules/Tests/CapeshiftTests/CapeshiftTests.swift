@@ -375,6 +375,48 @@ final class CapeshiftTests: XCTestCase {
         session.change { $0.undo() }
         let untouched = try await session.finish(nil)
         XCTAssertEqual(try pixels(XCTUnwrap(untouched).pixels)(550, 250), original(550, 250))
+        // 普通の画像は全体を収め、縦長の画像だけを幅に合わせる。拡大はしない
+        let room = CGSize(width: 720, height: 400)
+        XCTAssertEqual(canvasSize(CGSize(width: 300, height: 200), in: room), room)
+        XCTAssertEqual(canvasSize(CGSize(width: 600, height: 700), in: room), room)
+        XCTAssertEqual(canvasSize(CGSize(width: 1376, height: 8000), in: room), CGSize(width: 720, height: 4032))
+        XCTAssertEqual(canvasSize(CGSize(width: 400, height: 5000), in: room), CGSize(width: 720, height: 5032))
+        do {
+            let sheet = try XCTUnwrap(
+                CGContext(
+                    data: nil, width: 400, height: 5000, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            sheet.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            sheet.fill(CGRect(x: 0, y: 0, width: 400, height: 5000))
+            let tall = AnnotationSession(Frame(try XCTUnwrap(sheet.makeImage())))
+            let canvas = AnnotationCanvas(tall)
+            let scroller = CanvasScroller(canvas, image: tall.frame.pointSize)
+            scroller.frame = CGRect(origin: .zero, size: room)
+            scroller.layoutSubtreeIfNeeded()
+            XCTAssertEqual(scroller.contentView.bounds.minY, 0)
+            canvas.scroll(CGPoint(x: 0, y: 4632))
+            // 窓の大きさを変えても、見ていた場所が残る
+            scroller.frame.size.height = 300
+            scroller.layoutSubtreeIfNeeded()
+            XCTAssertEqual(scroller.contentView.bounds.minY, 4632)
+            // 下のほうに引いた黒塗りが、出力の同じ位置に入る
+            func drag(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+                let left = (canvas.bounds.width - 400) / 2
+                return try XCTUnwrap(
+                    .mouseEvent(
+                        with: type, location: canvas.convert(CGPoint(x: x + left, y: y + 16), to: nil),
+                        modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                        clickCount: 1, pressure: 1))
+            }
+            tall.tool = .blackOut
+            canvas.mouseDown(with: try drag(.leftMouseDown, 50, 4900))
+            canvas.mouseDragged(with: try drag(.leftMouseDragged, 150, 4950))
+            canvas.mouseUp(with: try drag(.leftMouseUp, 150, 4950))
+            let output = try await tall.finish(nil)
+            let result = try pixels(XCTUnwrap(output).pixels)
+            XCTAssertEqual(result(100, 4925), black)
+            XCTAssertEqual(result(100, 4800), [255, 255, 255, 255])
+        }
         // ドラッグの途中で終えても、画面で隠した範囲は出力でも隠れる
         let canvas = AnnotationCanvas(session)
         canvas.frame = CGRect(x: 0, y: 0, width: 332, height: 232)  // 余白 16 pt、等倍

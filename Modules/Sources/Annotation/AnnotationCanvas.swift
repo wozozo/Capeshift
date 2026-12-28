@@ -11,6 +11,9 @@ import Combine
         let base: CGImage
     }
 
+    /// The space around the image.
+    nonisolated static let margin: CGFloat = 16
+
     private let session: AnnotationSession
     private var path = [CGPoint]()
     private var input: Input?
@@ -43,7 +46,7 @@ import Combine
     override func resetCursorRects() { addCursorRect(imageArea, cursor: .crosshair) }
 
     private var imageArea: CGRect {
-        let inner = bounds.insetBy(dx: 16, dy: 16)
+        let inner = bounds.insetBy(dx: Self.margin, dy: Self.margin)
         guard inner.width > 0, inner.height > 0 else { return .zero }
         return fittedRect(session.frame.pointSize, in: inner.size).offsetBy(dx: inner.minX, dy: inner.minY)
     }
@@ -95,6 +98,7 @@ import Combine
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = path.first else { return }
+        autoscroll(with: event)
         let point = imagePoint(event)
         if session.tool == .pen { path.append(point) } else { path = [start, point] }
         needsDisplay = true
