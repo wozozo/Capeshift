@@ -80,14 +80,29 @@ enum ChatSearch {
         }
     }
 
-    /// What the model reads. Passages are shortened so that the text fits the limit, but every page stays.
-    static func text(_ results: [Result], limit: Int) -> String {
-        guard !results.isEmpty else { return "No results." }
-        let heads = results.enumerated().map { index, result in
-            ["\(index + 1). \(result.title ?? "Untitled")", result.url]
+    private static let separator = "\n\n"
+
+    /// The first results whose titles and addresses fit the limit.
+    static func fitting(_ results: [Result], limit: Int) -> [Result] {
+        var used = 0
+        return Array(
+            zip(results, heads(results)).prefix { _, head in
+                used += head.count + separator.count
+                return used <= limit
+            }.map(\.0))
+    }
+
+    private static func heads(_ results: [Result]) -> [String] {
+        results.enumerated().map { index, result in
+            ["\(index + 1). \((result.title ?? "Untitled").prefix(200))", result.url]
                 + (result.published.map { ["Published: " + $0.formatted(.iso8601.year().month().day())] } ?? [])
         }.map { $0.joined(separator: "\n") + "\n" }
-        let separator = "\n\n"
+    }
+
+    /// What the model reads. Passages are shortened so that the text of results that fit stays within the limit.
+    static func text(_ results: [Result], limit: Int) -> String {
+        guard !results.isEmpty else { return "No results." }
+        let heads = heads(results)
         let used = heads.reduce(0) { $0 + $1.count } + separator.count * (results.count - 1)
         let passage = min(4000, max(0, limit - used) / results.count)
         return zip(heads, results).map { $0 + ($1.content ?? "").prefix(passage) }.joined(separator: separator)

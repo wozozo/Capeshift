@@ -59,9 +59,10 @@ struct ChatQuestion: Equatable, Identifiable, Sendable {
         do {
             if let problem { throw problem }
             searches += 1
-            let results = try await search(query)
+            let limit = room - Self.reserve
+            let results = ChatSearch.fitting(try await search(query), limit: limit)
             update(index) { $0.sources = results.map { ChatSource(title: $0.title, url: $0.url) } }
-            return ChatSearch.text(results, limit: room - Self.reserve)
+            return ChatSearch.text(results, limit: limit)
         } catch let failure as ChatSearch.Problem {
             if failure.isFinal { problem = failure }
             update(index) { $0.problem = failure.message }

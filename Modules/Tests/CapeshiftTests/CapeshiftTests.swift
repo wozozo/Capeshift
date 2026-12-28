@@ -1600,10 +1600,21 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(full.filter { $0 == "あ" }.count, 8000)
         XCTAssertLessThanOrEqual(short.count, 300)
         XCTAssertGreaterThan(short.filter { $0 == "あ" }.count, 100)
-        for text in [full, short, ChatSearch.text(pages, limit: 0)] {
+        for text in [full, short] {
             XCTAssertTrue(text.contains("https://a.example") && text.contains("https://b.example"))
         }
         XCTAssertEqual(ChatSearch.text([], limit: 100), "No results.")
+        // 題名とURLだけで収まらなければ、入るページだけにする
+        let wordy = (0..<8).map {
+            ChatSearch.Result(
+                url: "https://a.example/\($0)" + String(repeating: "u", count: 400), title: String(repeating: "題", count: 1000),
+                content: "本文", published: nil)
+        }
+        let kept = ChatSearch.fitting(wordy, limit: 2000)
+        XCTAssertEqual(kept.map(\.url), wordy.prefix(3).map(\.url))
+        XCTAssertLessThanOrEqual(ChatSearch.text(kept, limit: 2000).count, 2000)
+        XCTAssertEqual(ChatSearch.fitting(pages, limit: 300), pages)
+        XCTAssertEqual(ChatSearch.fitting(pages, limit: 0), [])
 
         let catalogBody = #"""
             {"data":[
@@ -2452,6 +2463,17 @@ final class CapeshiftTests: XCTestCase {
                 ModelToolCall(id: "b", name: "ask_user_question", arguments: "{}"),
             ])
         }
+        // IDがないか重なっていても、呼び出しと結果を対応させる
+        var unnamed = ModelReply()
+        for id in ["", "a", "a"].enumerated() {
+            let piece = #"{"index":\#(id.offset),"id":"\#(id.element)","function":{"name":"web_search","arguments":"{}"}}"#
+            for try await line in lines(calling(piece, #""tool_calls""#)) { _ = try unnamed.add(line) }
+        }
+        let ids = try unnamed.calls().map(\.id)
+        XCTAssertEqual(Set(ids).count, 3)
+        XCTAssertFalse(ids.contains(""))
+        XCTAssertEqual(ids[1], "a")
+        XCTAssertEqual(try unnamed.calls().map(\.id), ids)  // 何度読んでも同じ
         // ツールの定義のキーは変えずに送る
         func json(_ request: URLRequest?) throws -> [String: Any] {
             try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request?.httpBody)) as? [String: Any])

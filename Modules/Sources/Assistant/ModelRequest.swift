@@ -160,8 +160,11 @@ struct ModelReply {
         guard !pieces.isEmpty else { return [] }
         // The arguments may be incomplete.
         guard finishReason == "tool_calls" || finishReason == "stop" else { throw Self.cutOff }
-        return pieces.sorted { $0.key < $1.key }.map {
-            ModelToolCall(id: $0.value.id, name: $0.value.name, arguments: $0.value.arguments)
+        var ids = Set([""])
+        return pieces.sorted { $0.key < $1.key }.map { index, piece in
+            // The result needs an ID of its own, even if the provider didn’t give one.
+            let id = ids.insert(piece.id).inserted ? piece.id : "call_\(index)_\(piece.id)"
+            return ModelToolCall(id: id, name: piece.name, arguments: piece.arguments)
         }
     }
 
