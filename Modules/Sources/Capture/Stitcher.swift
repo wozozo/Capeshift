@@ -29,11 +29,14 @@ struct Stitcher: Sendable {
         guard height < limit else { return .full }
         let new = try Rows(image, ignoring: trailing)
         var offset = 0
+        var header = 0
         if let last {
             guard image.width == width, new.count == last.rows.count else { throw Failure.invalid }
             guard let distance = new.distance(from: last.rows) else { return .lost }
             guard distance != 0 else { return .unchanged }
             offset = last.offset + distance
+            // Rows that stay at the top while the rest moves.
+            header = (0..<new.count).first { new.differs(at: $0, from: last.rows, at: $0) } ?? 0
         }
         let bytes = try rgba(image)
         let before = height
@@ -45,7 +48,8 @@ struct Stitcher: Sendable {
             pixels.append(contentsOf: repeatElement(0, count: (end - before) * width * 4))
             rows.grow(to: end, like: new)
         }
-        for row in max(0, -offset)..<(end - offset) {
+        // Nothing overlaps the result once the user is more than a screen above its top.
+        for row in min(max(0, -offset), end - offset)..<(end - offset) {
             let target = offset + row
             var length = width
             if target < before {
@@ -54,7 +58,7 @@ struct Stitcher: Sendable {
                 // further in, so the end of the result takes the new rows, and the rest keeps its rows at the edges.
                 let quarter = new.count / 4
                 let covered = down && target >= before - quarter
-                guard row >= (covered ? new.count / 10 : quarter), covered || row < new.count - quarter else { continue }
+                guard row >= max(header, covered ? new.count / 10 : quarter), covered || row < new.count - quarter else { continue }
                 // Otherwise every position of the scroll bar would stay in the image.
                 if !covered { length = max(0, width - trailing) }
             }

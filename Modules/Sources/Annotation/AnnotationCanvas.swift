@@ -201,8 +201,11 @@ import Combine
         view.undoManager?.removeAllActions()
         view.removeFromSuperview()
         window?.makeFirstResponder(self)
-        needsDisplay = true
+        session.objectWillChange.send()
     }
+
+    /// Unfinished text counts as a mark, but isn’t part of the session yet.
+    func textDidChange(_ notification: Notification) { session.objectWillChange.send() }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(cancelOperation(_:)), !textView.hasMarkedText() else { return false }

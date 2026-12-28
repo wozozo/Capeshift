@@ -490,6 +490,23 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(untouchedArea, plainArea(20, 20))
             markup.undo()
             XCTAssertFalse(markup.hasMarks)
+            // 入力中の文字も、描いたものとしてすぐに伝わる
+            markup.choose(.text)
+            canvas.mouseDown(
+                with: try XCTUnwrap(
+                    .mouseEvent(
+                        with: .leftMouseDown, location: drawing.convert(middle, to: nil), modifierFlags: [], timestamp: 0,
+                        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            let typing = try XCTUnwrap(canvas.textView)
+            try await Task.sleep(for: .milliseconds(20))
+            var changes = [Bool]()
+            markup.changed = { changes.append(markup.hasMarks) }
+            typing.insertText("あ", replacementRange: NSRange(location: 0, length: 0))
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertEqual(changes.last, true)
+            XCTAssertTrue(canvas.textView(typing, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertEqual(changes.last, false)
             drawing.choose(.scroll)
             XCTAssertEqual(drawn(), [Selection(rect: first, mode: .scroll)])
         }
@@ -635,6 +652,21 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(headed.height, 1000)
             XCTAssertEqual(try pixels(headed.image())(200, 59), [0, 0, 255, 255])
             XCTAssertTrue(try same(headed.image(), long, from: 60))
+
+            // 背の高い固定ヘッダーも、大きく動いた後の本文に重ならない
+            var tall = Stitcher(ignoring: 40)
+            for offset in [0, 360] {
+                let bar = CGRect(x: 0, y: 480, width: 400, height: 120)
+                XCTAssertEqual(try tall.add(shot(long, offset, cover: bar)), .added)
+            }
+            XCTAssertTrue(try same(tall.image(), long, from: 120))
+
+            // 開始位置より1画面以上戻っても、下がれば再開する
+            var above = Stitcher(ignoring: 40)
+            for offset in [900, 500, 100, 500, 900] { _ = try above.add(shot(long, offset)) }
+            XCTAssertEqual(above.height, 600)
+            XCTAssertEqual(try above.add(shot(long, 1000)), .added)
+            XCTAssertEqual(above.height, 700)
 
             // 固定のサイドバー、ヘッダー、下の入力欄があってもつながり、本文に入力欄が残らない
             func framed(_ offset: Int) throws -> CGImage {
