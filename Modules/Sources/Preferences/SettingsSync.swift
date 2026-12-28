@@ -494,6 +494,7 @@ struct SyncState: Codable {
                     let url = try await Task.detached {
                         try SyncFolder(bookmark: connection.bookmark).chats(in: connection.group)
                     }.value
+                    guard syncsChats, state.connection?.group == connection.group else { continue }
                     note = try await exchangeChats(url)
                 } catch { note = error.localizedDescription }
                 // Sync may have been turned off meanwhile.

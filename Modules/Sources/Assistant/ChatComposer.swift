@@ -14,6 +14,15 @@ enum ComposerKey {
     }
 }
 
+final class ComposerField: NSTextView {
+    /// The view reports only confirmed text. The rest belongs to the message too, so that sending or changing the chat
+    /// doesn’t lose it.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        delegate?.textDidChange?(Notification(name: NSText.didChangeNotification, object: self))
+    }
+}
+
 /// A text field for a message. It grows up to eight lines.
 struct Composer: NSViewRepresentable {
     @Binding var text: String
@@ -52,7 +61,7 @@ struct Composer: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = ComposerField.scrollableTextView()
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
         if let view = scroll.documentView as? NSTextView {
@@ -70,8 +79,9 @@ struct Composer: NSViewRepresentable {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? NSTextView else { return }
         if view.font != font { view.font = font }
-        // Replacing the text would end a conversion.
-        if view.string != text, !view.hasMarkedText() {
+        // The message was sent, or another chat was chosen.
+        if view.string != text {
+            if view.hasMarkedText() { view.inputContext?.discardMarkedText() }
             view.string = text
             // Undo would bring back the text of another chat.
             context.coordinator.undo.removeAllActions()

@@ -50,7 +50,6 @@ public struct ChatView: View {
                 }
         }
         .frame(minWidth: 640, minHeight: 420)
-        .task { await assistant.refreshModels() }
         .confirmationDialog(
             "Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             presenting: deleting
@@ -116,6 +115,7 @@ public struct ChatView: View {
                     library.choose($0, for: library.selected)
                     choosing = false
                 }
+                .task { await assistant.refreshModels() }
             }
         }
         // The space keeps the other items at the right edge.

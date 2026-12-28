@@ -324,7 +324,8 @@ struct SyncFolder: Sendable {
     private func scan() throws -> Scan {
         let root = try children(url)
         let names = Set(root.map(\.lastPathComponent))
-        guard names.isSubset(of: ["manifest.json", "devices", "chats"]) else {
+        // Two Macs may create the folder for chats at once, and the cloud service then keeps a copy.
+        guard names.allSatisfy({ ["manifest.json", "devices", "chats"].contains($0) || $0.hasPrefix("chats ") }) else {
             throw Failure.message("Choose the complete Capeshift folder. Check for missing files or conflict copies.")
         }
         guard names.isSuperset(of: ["manifest.json", "devices"]) else { throw WaitingForFiles() }

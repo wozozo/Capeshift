@@ -162,7 +162,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - The question is saved before it is sent, and the answer once it ends. A complete turn never changes. A chat that can't be read isn't listed, overwritten, or deleted.
 - Once a translation, summary, or answer of an AI command is complete, ⌘J continues it in a new chat with the same model, without running the command again. The chat gets the text that was sent and a short form of the request, because the prompts of commands forbid questions about the text. Commands that replace the selection don't offer this.
 - The original text is saved with the chat, only when ⌘J is pressed. If it can't be saved, the answer stays open with the reason.
-- The chat needs only the API key. The switches for selected text and for reading pages don't cover it, because it sends only what the user types.
+- The chat needs only the API key. The switches for selected text and for reading pages don't cover it, because it sends only what the user types and the answers they continue, with their original text.
 
 ### Summarizing pages
 
@@ -294,7 +294,7 @@ chats/<chat UUID>/deleted.json       The chat was deleted
 - Each Mac writes the turns that the folder lacks and reads the ones that it lacks. It checks when settings are checked, after an answer is complete, and after a deletion. If nothing is missing, it writes nothing. Turns that are unfinished, failed, or stopped are not written.
 - If two Macs continue the same chat, it gets the turns of both, sorted by date and then by UUID. Dates decide only the order, never which turn is kept.
 - A deletion wins over turns added at the same time. The mark is written first and then the files of the turns are removed; a turn that arrives later is removed by the Mac that finds it. A Mac that is getting an answer in the chat deletes it at the next check after the answer ends. Turns that disappear without a mark stay on the Macs that have them.
-- Copies made by the cloud service, such as `<UUID> 2.json` and `deleted 2.json`, count as the same turn or mark, because the ID is read from the start of the name.
-- Files that aren't downloaded yet are requested and read at a later check. Links, files over 10 MB, and files that are damaged or have an unknown version are skipped, counted in Settings, and never changed. Neither holds back other chats or the settings.
+- Copies made by the cloud service, such as `<UUID> 2.json` and `deleted 2.json`, count as the same turn or mark, because the ID is read from the start of the name. A copy of the whole folder, such as `chats 2`, is ignored; each Mac writes its own turns to `chats/`.
+- Files that aren't downloaded yet are requested and read at a later check. Links, files over 10 MB, and files that are damaged or have an unknown version are skipped, counted in Settings, and never changed. A chat that can't be written is reported there too. None of these holds back other chats or the settings.
 - Chats sync separately from settings, so a conflict or a damaged device file doesn't stop them. They stop if `manifest.json` has another group.
 - Versions without chats pause syncing once `chats/` exists, until they are updated.

@@ -2245,6 +2245,23 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertNil(try filesB.load().conversations.first { $0.id == brief })
         try await exchange(macB, macA)
         XCTAssertNil(turns(macA, brief))
+        // 書けない会話や消せないファイルがあっても、ほかの会話は両方向に届く
+        let stuck = try await say("消せない", on: macA, in: nil)
+        try await exchange(macA)
+        let stuckFolder = shared.appending(path: stuck.uuidString)
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: stuckFolder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stuckFolder.path) }
+        macA.delete(stuck)
+        let outgoing = try await say("Aから", on: macA, in: nil), received = try await say("Bから", on: macB, in: nil)
+        try await exchange(macB)
+        let problem = try await macA.sync(with: shared)
+        XCTAssertNotNil(problem)
+        XCTAssertEqual(turns(macA, received), ["Bから"])
+        XCTAssertEqual(try names(stuck).count, 1)  // 印を書けないうちは、回も消さない
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stuckFolder.path)
+        try await exchange(macA, macB)
+        XCTAssertEqual(turns(macB, outgoing), ["Aから"])
+        XCTAssertEqual(try names(stuck), ["deleted.json"])
 
         // 履歴は日付で区切る
         var calendar = Calendar(identifier: .gregorian)
@@ -2280,17 +2297,36 @@ final class CapeshiftTests: XCTestCase {
             XCTAssertEqual(ComposerKey(command, shift: shift, composing: composing), expected)
         }
         var typed = "", submitted = 0
-        let composer = Composer(text: Binding(get: { typed }, set: { typed = $0 }), focus: 0) { submitted += 1 }
+        func makeComposer() -> Composer {
+            Composer(text: Binding(get: { typed }, set: { typed = $0 }), focus: 0) { submitted += 1 }
+        }
+        let composer = makeComposer()
         let coordinator = composer.makeCoordinator()
-        let field = NSTextView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        let field = ComposerField(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
         field.delegate = coordinator
         field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: 0, length: 0))
         XCTAssertFalse(coordinator.textView(field, doCommandBy: enter))
         XCTAssertEqual(submitted, 0)
+        XCTAssertEqual(typed, "にほん")  // 送信ボタンや会話の切り替えで、変換中の文字を失わない
         field.insertText("日本", replacementRange: field.markedRange())
         XCTAssertTrue(coordinator.textView(field, doCommandBy: enter))
         XCTAssertEqual(submitted, 1)
         XCTAssertEqual(typed, "日本")
+        // 変換中に送信したり別の会話に移ったりしたら、入力欄に残さない
+        let host = NSHostingView(rootView: composer)
+        host.frame = CGRect(x: 0, y: 0, width: 200, height: 40)
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> ComposerField? { view as? ComposerField ?? view.subviews.lazy.compactMap(find).first }
+        let live = try XCTUnwrap(find(host))
+        XCTAssertEqual(live.string, "日本")
+        live.setMarkedText("ご", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 2, length: 0))
+        XCTAssertEqual(typed, "日本ご")
+        typed = ""
+        host.rootView = makeComposer()
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(live.string, "")
+        XCTAssertFalse(live.hasMarkedText())
+        XCTAssertEqual(typed, "")
 
         // 発言の高さは、幅に合わせて折り返した内容に合う
         let long = NSAttributedString(
@@ -3247,6 +3283,11 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(exchanged, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "chats").path))
         second.setSyncsChats(true)
+        await Task.yield()
+        second.setSyncsChats(false)  // すぐ戻したら何も書かない
+        try await waitForChats()
+        XCTAssertEqual(exchanged, [])
+        second.setSyncsChats(true)
         try await waitForChats()
         XCTAssertEqual(exchanged.map(\.lastPathComponent), ["chats"])
         XCTAssertEqual(second.chatNote, "Note")
@@ -3255,6 +3296,10 @@ final class CapeshiftTests: XCTestCase {
         first.check()
         try await waitForSync(first)
         XCTAssertEqual(try SyncFolder(url: folder).coordinated(), updated)
+        let copy = folder.appending(path: "chats 2")  // 二台が同時に作ったときの競合コピー
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+        XCTAssertNoThrow(try SyncFolder(url: folder).coordinated())
+        try FileManager.default.removeItem(at: copy)
         let unknown = folder.appending(path: "other")
         try FileManager.default.createDirectory(at: unknown, withIntermediateDirectories: false)
         XCTAssertThrowsError(try SyncFolder(url: folder).coordinated())

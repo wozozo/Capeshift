@@ -86,7 +86,8 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
 
 /// The first line with text, without Markdown.
 private func firstLine(_ text: String) -> String {
-    let lines = text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
+    // Answers can be long, and titles are read often.
+    let lines = text.prefix(1_000).split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
     return (lines.first { !$0.isEmpty } ?? "").replacing(#/^#{1,6}\s+/#, with: "").replacing("**", with: "")
 }
 

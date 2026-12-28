@@ -144,7 +144,7 @@ public struct AssistantAnswer: Equatable, Sendable {
     func removeKey() throws { try key.write(nil) }
 
     /// Keeps the previous models if they can’t be read. Does nothing while another refresh is running.
-    func refreshModels() async {
+    public func refreshModels() async {
         guard !readingModels else { return }
         readingModels = true
         defer { readingModels = false }

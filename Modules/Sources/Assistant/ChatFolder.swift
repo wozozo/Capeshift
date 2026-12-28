@@ -10,6 +10,8 @@ struct ChatFolder: Sendable {
         var unreadable = 0
         /// Files that the cloud service hasn’t downloaded yet.
         var waiting = 0
+        /// Why something couldn’t be written.
+        var problem: String?
     }
 
     /// The files of a chat. A cloud service may have made copies of them or of their folder.
@@ -21,7 +23,7 @@ struct ChatFolder: Sendable {
     private struct Work {
         var marks = [UUID]()
         var turns = [(chat: UUID, turn: ChatTurn)]()
-        var removals = [URL]()
+        var removals = [(chat: UUID, file: URL)]()
         var isEmpty: Bool { marks.isEmpty && turns.isEmpty && removals.isEmpty }
     }
 
@@ -33,9 +35,9 @@ struct ChatFolder: Sendable {
 
     init(url: URL) { self.url = url }
 
-    /// Writes what the folder lacks and returns what this Mac lacks.
+    /// Writes what the folder lacks and returns what this Mac lacks. A failure to write doesn’t hold back the rest.
     func exchange(_ conversations: [Conversation], deleted: Set<UUID>) throws -> Changes {
-        let (changes, work) = try coordinate(writing: false) { folder in
+        var (changes, work) = try coordinate(writing: false) { folder in
             let (chats, unreadable) = try folder.list()
             var changes = folder.changes(chats, conversations, deleted: deleted)
             changes.unreadable += unreadable.count
@@ -43,11 +45,13 @@ struct ChatFolder: Sendable {
         }
         // Writing without need would wake every Mac that watches the folder.
         if !work.isEmpty {
-            try coordinate(writing: true) { folder in
-                // Another Mac may have changed the folder since.
-                let (chats, unreadable) = try folder.list()
-                try folder.perform(Self.work(chats, conversations, deleted: deleted, skipping: unreadable))
-            }
+            do {
+                try coordinate(writing: true) { folder in
+                    // Another Mac may have changed the folder since.
+                    let (chats, unreadable) = try folder.list()
+                    try folder.perform(Self.work(chats, conversations, deleted: deleted, skipping: unreadable))
+                }
+            } catch { changes.problem = error.localizedDescription }
         }
         return changes
     }
@@ -153,7 +157,7 @@ struct ChatFolder: Sendable {
         work.marks = deleted.filter { chats[$0]?.marked != true && !unreadable.contains($0) }
         // The mark wins over turns that another Mac added at the same time.
         for (chat, listing) in chats where listing.marked || deleted.contains(chat) {
-            work.removals += listing.turns.values.joined()
+            work.removals += listing.turns.values.joined().map { (chat, $0) }
         }
         for conversation in conversations
         where !deleted.contains(conversation.id) && chats[conversation.id]?.marked != true
@@ -166,11 +170,23 @@ struct ChatFolder: Sendable {
         return work
     }
 
+    /// Does all that it can, and then throws the first error.
     private func perform(_ work: Work) throws {
-        // Every Mac writes the same bytes.
-        for chat in work.marks { try write(["version": 1], named: "deleted", in: chat) }
-        for file in work.removals { try FileManager.default.removeItem(at: file) }
-        for (chat, turn) in work.turns { try write(turn, named: turn.id.uuidString, in: chat) }
+        var problem: Error?
+        func attempt(_ action: () throws -> Void) -> Bool {
+            do { try action() } catch {
+                problem = problem ?? error
+                return false
+            }
+            return true
+        }
+        // Every Mac writes the same bytes. Without its mark, a chat keeps its turns.
+        let unmarked = Set(work.marks.filter { chat in !attempt { try write(["version": 1], named: "deleted", in: chat) } })
+        for (chat, file) in work.removals where !unmarked.contains(chat) {
+            _ = attempt { try FileManager.default.removeItem(at: file) }
+        }
+        for (chat, turn) in work.turns { _ = attempt { try write(turn, named: turn.id.uuidString, in: chat) } }
+        if let problem { throw problem }
     }
 
     private func write(_ value: some Encodable, named name: String, in chat: UUID) throws {

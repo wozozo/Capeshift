@@ -517,6 +517,7 @@ struct CapeshiftApp: App {
 
     private func presentChat() {
         guard let assistant, let chats else { return }
+        Task { await assistant.refreshModels() }
         desktop.showChat {
             ChatView(
                 chats, assistant, render: { chatText($0, partial: $1, scale: $2) },

@@ -149,6 +149,7 @@ import Foundation
         var notes = [String]()
         if changes.unreadable > 0 { notes.append("\(files(changes.unreadable)) can’t be read.") }
         if changes.waiting > 0 { notes.append("Waiting for \(files(changes.waiting)) to download.") }
+        if let problem = changes.problem { notes.append(problem) }
         return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
