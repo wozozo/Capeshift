@@ -16,6 +16,8 @@ struct SettingsView<Content: View>: View {
     @ViewBuilder let content: (SettingsPage) -> Content
     @State private var query = ""
     @State private var match: SettingsMatch?
+    @State private var collapsedPage: SettingsPage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
@@ -25,6 +27,17 @@ struct SettingsView<Content: View>: View {
                 .navigationSplitViewColumnWidth(220)
         } detail: {
             detail(navigation.page)
+                .coordinateSpace(name: "settingsDetail")
+                .overlay {
+                    GeometryReader { geometry in
+                        Rectangle().fill(.regularMaterial)
+                            .overlay(Color(nsColor: .textBackgroundColor).opacity(0.8))
+                            .frame(height: geometry.safeAreaInsets.top)
+                            .overlay(alignment: .bottom) { Divider() }
+                            .offset(y: -geometry.safeAreaInsets.top)
+                    }
+                    .allowsHitTesting(false)
+                }
                 .toolbar {
                     ToolbarItemGroup(placement: .navigation) {
                         Button("Back", systemImage: "chevron.left", action: navigation.goBack)
@@ -40,8 +53,13 @@ struct SettingsView<Content: View>: View {
 
     /// The page's name where the window's would be. The window keeps its own for Mission Control and the Dock.
     @ToolbarContentBuilder private var pageTitle: some ToolbarContent {
+        let visible = collapsedPage == navigation.page
         let title = ToolbarItem(placement: .navigation) {
-            Text(navigation.page.rawValue).font(.title3.weight(.semibold)).fixedSize().accessibilityAddTraits(.isHeader)
+            Text(navigation.page.rawValue).font(.title2).fixedSize()
+                .offset(y: visible || reduceMotion ? 0 : 10)
+                .opacity(visible ? 1 : 0)
+                .animation(visible ? .easeOut(duration: 0.35) : nil, value: visible)
+                .accessibilityHidden(!visible).accessibilityAddTraits(.isHeader)
         }
         // The space keeps a page's own items at the right edge.
         if #available(macOS 26, *) {
@@ -95,7 +113,9 @@ struct SettingsView<Content: View>: View {
     private func detail(_ page: SettingsPage) -> some View {
         ScrollViewReader { proxy in
             Form {
-                if let summary = page.summary { SettingsHeader(page: page, summary: summary) }
+                SettingsHeader(page: page) { collapsed in
+                    collapsedPage = collapsed ? page : nil
+                }
                 Group {
                     if !issues.isEmpty { Section { problems } }
                     switch page {
@@ -127,7 +147,7 @@ struct SettingsView<Content: View>: View {
 
 private struct SettingsHeader: View {
     let page: SettingsPage
-    let summary: String
+    let onCollapse: (Bool) -> Void
 
     var body: some View {
         Section {
@@ -135,9 +155,13 @@ private struct SettingsHeader: View {
             VStack(spacing: 8) {
                 SettingsIcon(page: page, size: 60).padding(.bottom, 6)
                 Text(page.rawValue).font(.title.bold()).foregroundStyle(.primary)
-                Text(summary).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .onGeometryChange(for: Bool.self) {
+                        $0.frame(in: .named("settingsDetail")).maxY <= 0
+                    } action: { onCollapse($0) }
+                Text(page.summary).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity).padding(SettingsLayout.header).accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity).padding(SettingsLayout.header)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         }
     }
 }

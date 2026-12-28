@@ -45,8 +45,14 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     }
 
     /// Introduces a feature at the top of its page.
-    var summary: String? {
+    var summary: String {
         switch self {
+        case .general: "Manage launch at login and review app permissions."
+        case .appearance: "Choose a theme and adjust the transparency of the command palette."
+        case .commands: "Assign shortcuts to open apps and run commands."
+        case .keyboard: "Remap keys and customize the F18 layer."
+        case .mouse: "Customize mouse buttons, scrolling, and pointer speed."
+        case .sync: "Sync settings across Macs and manage local backups."
         case .search: "Choose how the palette opens and searches the web."
         case .audio: "Choose speakers and a microphone, or switch both together."
         case .windows: "Arrange windows with a shortcut or from the palette."
@@ -56,7 +62,6 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .snippets: "Insert text you use often with a few keys."
         case .quicklinks: "Open saved links from the palette."
         case .assistant: "Translate and summarize text with an AI model."
-        case .general, .appearance, .commands, .keyboard, .mouse, .sync: nil
         }
     }
 
