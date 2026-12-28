@@ -221,10 +221,10 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     }
 }
 
-/// Raycast Companion puts the transcript under this heading, after the description. Each part starts with its time.
+/// Raycast Companion puts the transcript under this heading, after the description. Each part is a time, a dot and the text.
 private func hasTranscript(_ page: String) -> Bool {
     guard let heading = page.range(of: "\n## Transcript\n") else { return false }
-    return page[heading.upperBound...].contains(#/\n\*\*\d+:\d\d/#)
+    return page[heading.upperBound...].contains(#/\n\*\*[\d:]+\*\* · \S/#)
 }
 
 private func keepingWhitespace(of text: String, around reply: String) -> String {

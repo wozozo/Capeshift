@@ -1118,7 +1118,7 @@ final class CapeshiftTests: XCTestCase {
             }, [2, 100_000])
         sent.removeLast(2)
         // 字幕がない動画と、字幕という見出しがあるだけのページは送らない
-        for page in ["# 題名\n\n説明 0:01", "# Transcript\n\n**a**", "# 題名\n\n## Transcript\n\n**a**"] {
+        for page in ["# 題名\n\n説明 0:01", "# Transcript\n\n**a**", "# 題名\n\n## Transcript\n\n**0:01** a", "# 題名\n\n## Transcript\n\n**0:01** · \n"] {
             do {
                 _ = try await assistant.summarizeVideo(page)
                 XCTFail("Expected an error")

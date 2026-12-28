@@ -59,14 +59,18 @@ import Snippets
     private func addShortcuts(_ shortcuts: [String: RaycastExport.Key]) throws -> RaycastOutcome {
         var preset = HotKeys.Bindings()
         var skipped = [String]()
-        for (path, key) in shortcuts {
+        for (path, key) in shortcuts.sorted(by: { $0.key < $1.key }) {
             // Safari has several paths. The app index has the one that the others link to.
             let id = keys.target(path) == nil ? URL(filePath: path).resolvingSymlinksInPath().path : path
             let name = keys.target(id)?.info.title ?? URL(filePath: path).deletingPathExtension().lastPathComponent
             if keys.target(id) == nil {
                 skipped.append("\(name): Not on this Mac.")
             } else if let shortcut = try? Shortcut.synced(key: key.key, modifiers: key.modifiers) {
-                preset[id] = shortcut
+                if let other = preset[id], other != shortcut {
+                    skipped.append("\(name): The export has another key for it.")
+                } else {
+                    preset[id] = shortcut
+                }
             } else {
                 skipped.append("\(name): Capeshift can’t use this key.")
             }
