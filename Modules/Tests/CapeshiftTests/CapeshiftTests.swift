@@ -2076,6 +2076,33 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertTrue(context[1].contains("本文"))
         XCTAssertEqual(Array(context.dropFirst(2)), ["## 要約", "詳しく"])
         XCTAssertEqual(chat(continued.id)?.turns.last?.model, model)
+
+        // 変換を確定する↩では送信しない
+        let enter = #selector(NSResponder.insertNewline(_:))
+        for (command, shift, composing, expected) in [
+            (enter, false, false, ComposerKey.send), (enter, true, false, .newline), (enter, false, true, .other),
+            (#selector(NSResponder.insertTab(_:)), false, false, .other),
+        ] {
+            XCTAssertEqual(ComposerKey(command, shift: shift, composing: composing), expected)
+        }
+        var typed = "", submitted = 0
+        let composer = Composer(text: Binding(get: { typed }, set: { typed = $0 }), focus: 0) { submitted += 1 }
+        let coordinator = composer.makeCoordinator()
+        let field = NSTextView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        field.delegate = coordinator
+        field.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertFalse(coordinator.textView(field, doCommandBy: enter))
+        XCTAssertEqual(submitted, 0)
+        field.insertText("日本", replacementRange: field.markedRange())
+        XCTAssertTrue(coordinator.textView(field, doCommandBy: enter))
+        XCTAssertEqual(submitted, 1)
+        XCTAssertEqual(typed, "日本")
+
+        // 発言の高さは、幅に合わせて折り返した内容に合う
+        let long = NSAttributedString(
+            string: String(repeating: "あ", count: 100), attributes: [.font: NSFont.systemFont(ofSize: 15)])
+        XCTAssertGreaterThan(messageHeight(long, width: 200), messageHeight(long, width: 800) * 2)
+        XCTAssertEqual(chatText("**大事**", partial: false).string, "大事")
     }
 
     @MainActor func testBrowserPages() async throws {
@@ -2799,6 +2826,27 @@ final class CapeshiftTests: XCTestCase {
         panel.present(EmptyView())
         panel.orderOut(nil)
         XCTAssertEqual(offered, [false, true])
+        settings.close()
+
+        // チャットも、背後にあればキー入力を奪わない。Dockには、設定かチャットが開いている間だけ出る
+        let policy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(policy) }
+        let desktop = Desktop()
+        desktop.showChat { EmptyView() }
+        desktop.chat?.alphaValue = 0
+        desktop.configure(issues: [], prompt: EmptyModifier()) { _ in EmptyView() }
+        desktop.settings?.alphaValue = 0
+        // 表示は次の順番に回されるので、ここで済ませる
+        for window in [desktop.chat, desktop.settings] { window?.orderFrontRegardless() }
+        XCTAssertEqual(NSApp.activationPolicy(), .regular)
+        desktop.settings?.close()
+        XCTAssertEqual(NSApp.activationPolicy(), .regular)
+        desktop.chat?.close()
+        XCTAssertEqual(NSApp.activationPolicy(), .accessory)
+        let content = desktop.chat?.contentView
+        desktop.showChat { EmptyView() }
+        XCTAssertTrue(desktop.chat?.contentView === content)  // 開き直しても同じ画面に戻る
+        desktop.chat?.close()
     }
 
     @MainActor func testSettingsPages() {

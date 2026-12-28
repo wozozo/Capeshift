@@ -111,12 +111,11 @@ struct CapeshiftApp: App {
             }, settings: { [weak self] in self?.configure(page: .snippets) }))
     private var assistant: Assistant!
     private var aiCommands: AICommandLibrary!
+    private var chats: ChatLibrary!
     private var pages: BrowserPages!
     private lazy var answerPanel = AnswerPanel(
         AnswerActions(
-            copy: { [weak self] text in
-                Task { await self?.perform(Candidate(Self.copyAnswer, value: .text(text)), Desktop.context()) }
-            },
+            copy: { [weak self] text in self?.copyAnswer(text) },
             replace: { [weak self] text, context in
                 guard let paster = self?.paster else { return }
                 Task { await paster.paste(text: text, context) }
@@ -148,6 +147,8 @@ struct CapeshiftApp: App {
         "clipboard.history", "Clipboard History", "list.clipboard", aliases: ["clipboard", "history", "paste"])
     private let searchSnippets = Descriptor(
         "snippets.search", "Search Snippets", "text.quote", aliases: ["snippet", "snippets", "template"])
+    private let chat = Descriptor(
+        "chat.open", "AI Chat", "bubble.left.and.bubble.right", aliases: ["chat", "ask", "ai"])
     private let translate = Descriptor(
         AssistantCommand.translate.rawValue, AssistantCommand.translate.title, "character.bubble",
         aliases: ["translate", "translation"])
@@ -228,6 +229,10 @@ struct CapeshiftApp: App {
             await self?.presentSnippets(context)
             return .none
         }
+        let chat = Action(chat) { [weak self] _, _ in
+            await self?.presentChat()
+            return .none
+        }
         let translation = Action(translate) { [weak self] _, context in
             try await self?.answerSelection(context, title: "Translation", loading: "Translating…", markdown: false) {
                 try await $0.translate($1, partial: $2)
@@ -263,7 +268,7 @@ struct CapeshiftApp: App {
         }
         runtime = Runtime(
             [
-                show, configure, browse, snippets, translation, summary, pageSummary, videoSummary, customCommand,
+                show, configure, browse, snippets, chat, translation, summary, pageSummary, videoSummary, customCommand,
                 camera.action, camera.choiceAction, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
                 openQuicklink, runAppleShortcut,
@@ -503,7 +508,22 @@ struct CapeshiftApp: App {
             try store.save($0, as: "assistant")
             self?.sync.changed()
         }
+        chats = ChatLibrary(assistant, files: ChatFiles())
         startAICommands()
+    }
+
+    private func presentChat() {
+        guard let assistant, let chats else { return }
+        desktop.showChat {
+            ChatView(
+                chats, assistant, render: { chatText($0, partial: $1) },
+                copy: { [weak self] text in self?.copyAnswer(text) },
+                settings: { [weak self] in self?.configure(page: .assistant) })
+        }
+    }
+
+    private func copyAnswer(_ text: String) {
+        Task { await perform(Candidate(Self.copyAnswer, value: .text(text)), Desktop.context()) }
     }
 
     private func startAICommands() {
@@ -656,7 +676,7 @@ struct CapeshiftApp: App {
         [
             [Descriptor(summon.id, "Open Capeshift", "")],
             global.filter { command in workflows.contains { $0.0.id == command.id } },
-            [browse, searchSnippets, translate, summarize, summarizePage, summarizeVideo],
+            [browse, searchSnippets, chat, translate, summarize, summarizePage, summarizeVideo],
             global.filter { $0.group != nil },
             [Descriptor(settings.id, "Settings…", "gearshape")],
         ]

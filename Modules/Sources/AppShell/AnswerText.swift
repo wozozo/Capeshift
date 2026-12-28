@@ -1,5 +1,10 @@
 import AppKit
 
+/// An answer in a chat, with its Markdown applied.
+public func chatText(_ text: String, partial: Bool) -> NSAttributedString {
+    answerText(displayable(text), markdown: true, partial: partial)
+}
+
 /// The answer in a size for reading. `markdown` applies headings, lists, code blocks and inline styles, and leaves other
 /// text alone.
 /// `partial` text is still arriving, so markup that isn’t complete at its end is hidden.

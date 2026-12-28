@@ -3,51 +3,54 @@ import SwiftUI
 /// Chooses a model and its reasoning, and says what the provider does with the text.
 struct ModelPicker: View {
     private let title: String
-    @Binding private var choice: ModelChoice?
-    private let standard: ModelChoice?
-    private let models: [ModelInfo]?
+    private let options: ModelOptions
 
     /// `standard` offers to follow the default model, which a nil choice stands for. `models` is nil until they are read.
     init(_ title: String, choice: Binding<ModelChoice?>, standard: ModelChoice?, models: [ModelInfo]?) {
         self.title = title
-        _choice = choice
-        self.standard = standard
-        self.models = models
+        options = ModelOptions(choice: choice, standard: standard, models: models)
     }
 
     var body: some View {
-        let used = choice ?? standard
         LabeledContent {
-            HStack {
-                Picker("Model", selection: model) {
-                    if let standard {
-                        Text("Default (\(standard.summary))").tag(String?.none)
-                        Divider()
-                    }
-                    // A saved model stays selected, even if it is gone or the list can’t be read.
-                    if let choice, info(choice) == nil {
-                        Text(models == nil ? choice.name : choice.name + " (Unavailable)").tag(Optional(choice.id))
-                    }
-                    ForEach(models ?? []) { model in
-                        Text(model.trains == true ? model.name + " (Trains on Your Text)" : model.name)
-                            .tag(Optional(model.id))
-                    }
-                }
-                if let choice {
-                    Picker("Reasoning", selection: effort) {
-                        Text(effortName(nil)).tag(String?.none)
-                        ForEach(efforts(of: choice), id: \.self) { Text(effortName($0)).tag(Optional($0)) }
-                    }
-                }
-            }
-            .labelsHidden().fixedSize()
+            HStack { options }.labelsHidden().fixedSize()
         } label: {
             Text(title)
-            if let note = retentionNote(used.flatMap(info)) { Text(note) }
+            if let note = retentionNote((options.choice ?? options.standard).flatMap(options.info)) { Text(note) }
+        }
+    }
+}
+
+/// The two pickers for a model and its reasoning, for a form or a menu.
+struct ModelOptions: View {
+    @Binding var choice: ModelChoice?
+    let standard: ModelChoice?
+    let models: [ModelInfo]?
+
+    var body: some View {
+        Picker("Model", selection: model) {
+            if let standard {
+                Text("Default (\(standard.summary))").tag(String?.none)
+                Divider()
+            }
+            // A saved model stays selected, even if it is gone or the list can’t be read.
+            if let choice, info(choice) == nil {
+                Text(models == nil ? choice.name : choice.name + " (Unavailable)").tag(Optional(choice.id))
+            }
+            ForEach(models ?? []) { model in
+                Text(model.trains == true ? model.name + " (Trains on Your Text)" : model.name)
+                    .tag(Optional(model.id))
+            }
+        }
+        if let choice {
+            Picker("Reasoning", selection: effort) {
+                Text(effortName(nil)).tag(String?.none)
+                ForEach(efforts(of: choice), id: \.self) { Text(effortName($0)).tag(Optional($0)) }
+            }
         }
     }
 
-    private func info(_ choice: ModelChoice) -> ModelInfo? { models?.first { $0.id == choice.id } }
+    fileprivate func info(_ choice: ModelChoice) -> ModelInfo? { models?.first { $0.id == choice.id } }
 
     private func efforts(of choice: ModelChoice) -> [String] {
         let known = info(choice)?.efforts ?? []

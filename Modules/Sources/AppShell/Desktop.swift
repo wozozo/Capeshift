@@ -1,8 +1,9 @@
 import CommandAPI
 import SwiftUI
 
+/// A window that stays open behind other apps: the settings or the chats.
 final class SettingsPanel: NSPanel {
-    /// Set while a panel over another app closes. AppKit would otherwise give the keyboard to open settings.
+    /// Set while a panel over another app closes. AppKit would otherwise give the keyboard to such a window.
     static var yieldsKey = false
     override var canBecomeMain: Bool { true }
     override var canBecomeKey: Bool { !Self.yieldsKey }
@@ -19,7 +20,8 @@ private final class RecognitionPanel: NSPanel {
 
 @MainActor public final class Desktop: NSObject, NSWindowDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private var settings: SettingsPanel?
+    private(set) var settings: SettingsPanel?
+    private(set) var chat: SettingsPanel?
     private var navigation = SettingsNavigation(.general)
     private var settingsRelease: Task<Void, Never>?
     private var appBeforeQuestion: NSRunningApplication?
@@ -101,7 +103,7 @@ private final class RecognitionPanel: NSPanel {
         if let settings, settings.isVisible || settings.isMiniaturized {
             if let requestedPage { navigation.open(requestedPage) }
             navigation.target = item
-            bringSettingsForward(settings)
+            bringForward(settings)
             return
         }
         let window =
@@ -133,15 +135,43 @@ private final class RecognitionPanel: NSPanel {
         }
         window.delegate = self
         settings = window
-        bringSettingsForward(window)
+        bringForward(window)
     }
 
-    private func bringSettingsForward(_ window: NSWindow) {
+    /// Opens the chat window, or brings it to the front. The content is built only once, so it keeps its state.
+    public func showChat<Content: View>(@ViewBuilder _ content: () -> Content) {
+        let window = chat ?? makeChat(content())
+        chat = window
+        // Unlike the settings, this is a place to work in, so other apps give way to it.
+        NSApp.activate(ignoringOtherApps: true)
+        bringForward(window)
+    }
+
+    private func makeChat(_ content: some View) -> SettingsPanel {
+        let window = SettingsPanel(
+            contentRect: .init(x: 0, y: 0, width: 900, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.hidesOnDeactivate = false
+        window.title = "AI Chat"
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 640, height: 420)
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = [.minSize]
+        host.sceneBridgingOptions = [.toolbars, .title]
+        window.contentView = host
+        window.center()
+        window.delegate = self
+        return window
+    }
+
+    private func bringForward(_ window: NSWindow) {
         if NSApp.isHidden { NSApp.unhide(nil) }
         if window.isMiniaturized { window.deminiaturize(nil) }
-        // The Dock shows Capeshift only while the settings are open.
+        // The Dock shows Capeshift only while the settings or the chats are open.
         NSApp.setActivationPolicy(.regular)
-        // Let the palette finish resigning key before ordering the settings panel.
+        // Let the palette finish resigning key before ordering the window.
         DispatchQueue.main.async {
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
@@ -149,7 +179,10 @@ private final class RecognitionPanel: NSPanel {
     }
 
     public func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === settings { NSApp.setActivationPolicy(.accessory) }
+        let closing = notification.object as? NSWindow
+        guard closing === settings || closing === chat else { return }
+        let open = [settings, chat].contains { $0 !== closing && ($0?.isVisible == true || $0?.isMiniaturized == true) }
+        if !open { NSApp.setActivationPolicy(.accessory) }
     }
 
     /// Keeps the settings above other apps while macOS asks the user something. macOS then returns to the app that

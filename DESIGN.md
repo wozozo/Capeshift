@@ -18,7 +18,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Owner | Owns | Boundary |
 |---|---|---|
 | CapeshiftApp | Startup order, dependency wiring, workflows, the order of steps for pasting and expanding snippets | Only connects features to each other |
-| AppShell | The palette, history, snippet search, confirmation, and settings screens; the menu bar; restoring focus | Doesn't decide search ranking or interpret keys |
+| AppShell | The palette, history, snippet search, confirmation, and settings screens; the menu bar; the chat window; restoring focus | Doesn't decide search ranking or interpret keys |
 | CommandRuntime | Registering definitions and handlers, type checking, running and canceling | Has no branches for individual command IDs. Leaves the Screen Recording check to an injected handler |
 | Input | Hotkeys, turned-off items, the F18 layer, key remapping, keyword detection, sending keys | Returns as soon as it has sent a run request. Doesn't call UI or capture code |
 | Launcher | The app index, merging and ranking candidates, usage counts, launching | Doesn't handle history |
@@ -38,7 +38,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Browsers | Deciding where to open a link, the chooser, launching browsers | Doesn't save URLs or change Chrome's files |
 | Calculator | Expressions, units, and currencies; fetching exchange rates | The calculation functions neither use the network nor save anything |
 | Quicklinks | Registering links, replacing `{query}`, opening links | Launcher decides the ranking |
-| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, the user’s AI commands, storing the API key, settings | Doesn't read the selection or handle UI. Doesn't save the text or the result |
+| Assistant | Requests to OpenCode Go, the list of its models, the model of each command, the user’s AI commands, storing the API key, settings, the chats and the content of their window | Doesn't read the selection. Saves only chats, never the text or the result of a command that isn't continued in one |
 | BrowserPages | Communicating with Raycast Companion, reading the text of the visible tab, settings | Doesn't save the page text. Never asks the extension to run scripts or read browsing history |
 | AppleShortcuts | Listing and running shortcuts from the Shortcuts app | Doesn't save the list or the names. Launcher decides the ranking |
 
@@ -150,6 +150,16 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - One registered command, `ai.run`, runs all of them and takes the ID as its value. They appear in the palette only while searching, and not in the menu bar. Renaming one keeps its key.
 - Deleting a command frees its key first, unlike a deleted Apple shortcut. If the commands can't be read, their keys stay reserved.
 
+### AI Chat
+
+- AI Chat opens a normal window that stays open behind other apps. It shows the last chat used, or a new one. Capeshift is in the Dock and in ⌘Tab while the chats or the settings are open. Closing the window doesn't stop an answer.
+- Return sends, ⇧Return adds a line, ⌘N starts a new chat, and ⌘. stops the answer. Return that confirms a conversion, such as from kana to kanji, doesn't send.
+- Each question sends the whole chat, so that the model knows what was said. Turns without a complete answer are left out. If the chat is longer than the model accepts, counting a character as a token, nothing is sent and old messages are never dropped silently. If the limit isn't known, it is 200,000 characters.
+- The model can change within a chat, from the next message on. New chats start with the default model.
+- Each chat has one answer at a time; different chats can have theirs at once. If an answer fails, is cut off, or is stopped, what arrived stays with the reason. Try Again replaces only that turn. Nothing is sent again automatically.
+- The question is saved before it is sent, and the answer once it ends. A complete turn never changes. A chat that can't be read isn't listed, overwritten, or deleted.
+- The chat needs only the API key. The switches for selected text and for reading pages don't cover it, because it sends only what the user types.
+
 ### Summarizing pages
 
 - Capeshift waits for the Raycast Companion extension in Chrome or Safari to connect to `127.0.0.1:7266`. Raycast itself uses 7265, so both can run at the same time. Capeshift listens only while the setting is on.
@@ -176,6 +186,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Features that record or monitor are off by default. If a permission is denied, only the feature that needs it is disabled.
 - Key sequences, search text, images, recognized text, and the contents of the clipboard and snippets are never logged.
 - The selection or page text is sent to OpenCode Go only when a translation, summary, or AI command is run. How long the provider keeps it, and whether it may train on it, depends on the chosen model. The API key is stored in the keychain and is never included in settings, logs, or sync.
+- A chat sends its messages to the chosen model each time the user asks. Chats stay on this Mac, unencrypted, until they are deleted.
 - When adding anything that sends data externally, show the destination and what will be sent before it runs.
 
 ## Saving settings
@@ -197,6 +208,8 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `rates.json` | Exchange rates | No |
 | `assistant.json` | Whether AI commands for selected text are on, the default model, the models of the built-in commands | Optional, except the on/off state |
 | `ai-commands.json` | The user's AI commands | Optional |
+| `Chats/<UUID>.json` | A chat | No |
+| `Chats/deleted.json` | The IDs of deleted chats | No |
 | `pages.json` | Whether reading pages is on | No |
 | `sync-state.json` | Sync folder, device ID, base version, pending changes | No |
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |

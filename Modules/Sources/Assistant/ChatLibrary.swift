@@ -10,6 +10,8 @@ import Foundation
     @Published private(set) var running = Set<UUID>()
     /// The text that isn’t sent yet, by chat.
     @Published var drafts = [UUID?: String]()
+    /// Goes up when the user is about to type, so that the composer takes the keyboard.
+    @Published private(set) var focus = 0
     /// Why the last action failed.
     @Published private(set) var issue: String?
     /// The models chosen for the next question.
@@ -33,6 +35,11 @@ import Foundation
             unreadable = error.localizedDescription
             issue = unreadable
         }
+    }
+
+    func newChat() {
+        selected = nil
+        focus += 1
     }
 
     func conversation(_ id: UUID?) -> Conversation? { conversations.first { $0.id == id } }
@@ -88,6 +95,7 @@ import Foundation
         try files.save(conversation)
         put(conversation)
         selected = conversation.id
+        focus += 1
         changed()
     }
 
