@@ -2,6 +2,7 @@ import SwiftUI
 
 public enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
+    case appearance = "Appearance"
     case commands = "Apps & Commands"
     case keyboard = "Keyboard"
     case mouse = "Mouse"
@@ -16,7 +17,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case quicklinks = "Quicklinks"
     case assistant = "AI"
 
-    static let main: [Self] = [.general, .commands, .keyboard, .mouse, .sync]
+    static let main: [Self] = [.general, .appearance, .commands, .keyboard, .mouse, .sync]
     static let features: [Self] = [
         .search, .windows, .audio, .calendar, .browsers, .clipboard, .snippets, .quicklinks, .assistant,
     ]
@@ -26,6 +27,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape.fill"
+        case .appearance: "circle.lefthalf.filled"
         case .commands: "command"
         case .keyboard: "keyboard.fill"
         case .mouse: "computermouse.fill"
@@ -54,14 +56,15 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .snippets: "Insert text you use often with a few keys."
         case .quicklinks: "Open saved links from the palette."
         case .assistant: "Translate and summarize text with an AI model."
-        case .general, .commands, .keyboard, .mouse, .sync: nil
+        case .general, .appearance, .commands, .keyboard, .mouse, .sync: nil
         }
     }
 
     /// The names of the settings on the page, for the search.
     var settings: [String] {
         switch self {
-        case .general: ["Launch at Login", "Appearance", "Screen Recording", "Accessibility", "Automation"]
+        case .general: ["Launch at Login", "Screen Recording", "Accessibility", "Automation"]
+        case .appearance: ["Theme", "Background Transparency"]
         case .commands: []
         case .mouse: ["MX Master 4", "Buttons", "Wheel", "SmartShift", "Pointer", "Sensitivity", "Acceleration", "DPI"]
         case .keyboard: ["Enable Key Remapping", "Rules", "Enable F18 Layer"]

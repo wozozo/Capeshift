@@ -4059,7 +4059,8 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(
             SettingsPage.matches("new ai command"), [SettingsMatch(page: .assistant, setting: "New AI Command")])
         XCTAssertEqual(SettingsPage.matches("privacy"), [SettingsMatch(page: .general, setting: nil)])
-        XCTAssertEqual(SettingsPage.matches("appearance"), [SettingsMatch(page: .general, setting: "Appearance")])
+        XCTAssertEqual(SettingsPage.matches("appearance"), [SettingsMatch(page: .appearance, setting: nil)])
+        XCTAssertEqual(SettingsPage.matches("transparency").map(\.page), [.appearance])
         XCTAssertEqual(Appearance.allCases.map(\.name), [.aqua, .darkAqua, nil])
     }
 

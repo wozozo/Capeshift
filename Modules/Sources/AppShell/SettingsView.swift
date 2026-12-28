@@ -102,6 +102,7 @@ struct SettingsView<Content: View>: View {
                     case .general:
                         GeneralSection()
                         PrivacySection()
+                    case .appearance: AppearanceSection()
                     default: content(page)
                     }
                 }.padding(.vertical, SettingsLayout.row)

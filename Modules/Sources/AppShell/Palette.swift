@@ -355,11 +355,17 @@ struct PaletteMark: View {
 struct PaletteSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    @AppStorage(Appearance.transparencyKey) private var transparency = Appearance.defaultTransparency
 
     func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        // Keep some tint even at maximum transparency so text stays legible over bright windows.
+        let amount = opaque ? 0 : transparency * (dark ? 0.72 : 0.9)
         content
-            .background(Color(white: scheme == .dark ? 0.14 : 0.91).opacity(opaque ? 1 : 0.6))
-            .background(PaletteMaterial())
+            .background(Color(white: dark ? 0.035 : 0.96).opacity(1 - amount))
+            .background {
+                if amount > 0 { PaletteMaterial() }
+            }
     }
 }
 
@@ -379,7 +385,7 @@ struct PaletteSelection: ViewModifier {
 private struct PaletteMaterial: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .popover
+        view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
         return view

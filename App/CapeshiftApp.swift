@@ -879,7 +879,7 @@ struct CapeshiftApp: App {
             case .keyboard:
                 RemapSettings(remapper, keys: keys)
                 LayerSettings(layer)
-            case .general: EmptyView()
+            case .general, .appearance: EmptyView()
             }
         }
     }
