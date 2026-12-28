@@ -389,6 +389,91 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertNotNil(canvas.textView)
         XCTAssertEqual(session.history.marks.count, 1)
 
+        do {
+            // 40 px ごとに違う帯を描いた、縦長のページ
+            func page(same: Bool = false) throws -> CGImage {
+                let sheet = try XCTUnwrap(
+                    CGContext(
+                        data: nil, width: 400, height: 3000, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                sheet.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                sheet.fill(CGRect(x: 0, y: 0, width: 400, height: 3000))
+                sheet.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+                for row in 0..<75 {
+                    for bar in 0..<5 {
+                        let width = 8 + (same ? 20 : (row * row * 31 + row * (bar * 17 + 7)) % 53)
+                        sheet.fill(CGRect(x: 10 + bar * 70, y: 3000 - row * 40 - 32, width: width, height: 24))
+                    }
+                }
+                return try XCTUnwrap(sheet.makeImage())
+            }
+            func shot(_ page: CGImage, _ offset: Int, cover: CGRect = .zero) throws -> CGImage {
+                let view = try XCTUnwrap(
+                    CGContext(
+                        data: nil, width: 400, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                view.draw(
+                    try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: offset, width: 400, height: 600))),
+                    in: CGRect(x: 0, y: 0, width: 400, height: 600))
+                view.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+                view.fill(cover)
+                return try XCTUnwrap(view.makeImage())
+            }
+            func same(_ image: CGImage, _ page: CGImage, from top: Int = 0) throws -> Bool {
+                let (a, b) = (try pixels(image), try pixels(page))
+                return (top..<image.height).allSatisfy { y in (0..<400).allSatisfy { a($0, y) == b($0, y) } }
+            }
+            let long = try page()
+            var stitcher = Stitcher(ignoring: 40, limit: 1500)
+            XCTAssertEqual(try stitcher.add(shot(long, 0)), .added)
+            XCTAssertEqual(try stitcher.add(shot(long, 0)), .unchanged)
+            XCTAssertEqual(try stitcher.add(shot(long, 130)), .added)
+            XCTAssertEqual(stitcher.height, 730)
+            // 上に戻しても重複しない
+            XCTAssertEqual(try stitcher.add(shot(long, 50)), .unchanged)
+            // 飛ばすと止まり、戻ると続きから再開する
+            XCTAssertEqual(try stitcher.add(shot(long, 1200)), .lost)
+            XCTAssertEqual(stitcher.height, 730)
+            XCTAssertEqual(try stitcher.add(shot(long, 400)), .added)
+            XCTAssertEqual(stitcher.height, 1000)
+            // 大きさが変わったものは受け付けない
+            XCTAssertThrowsError(try stitcher.add(long)) { XCTAssertEqual($0 as? Failure, .invalid) }
+            XCTAssertEqual(try stitcher.add(shot(long, 800)), .added)
+            // 上限ちょうどまで残す
+            XCTAssertEqual(try stitcher.add(shot(long, 1100)), .full)
+            XCTAssertEqual(stitcher.height, 1500)
+            let stitched = try stitcher.image()
+            XCTAssertEqual(stitched.height, 1500)
+            XCTAssertTrue(try same(stitched, long))
+
+            // 固定ヘッダーは最初の一回だけ残る
+            let header = CGRect(x: 0, y: 540, width: 400, height: 60)
+            var headed = Stitcher(ignoring: 40)
+            for offset in [0, 130, 400] {
+                XCTAssertEqual(try headed.add(shot(long, offset, cover: header)), .added)
+            }
+            XCTAssertEqual(headed.height, 1000)
+            XCTAssertEqual(try pixels(headed.image())(200, 59), [0, 0, 255, 255])
+            XCTAssertTrue(try same(headed.image(), long, from: 60))
+
+            // スクロール中だけ右端に出るスクロールバーは、つなぎ方に影響しない
+            var barred = Stitcher(ignoring: 40)
+            XCTAssertEqual(try barred.add(shot(long, 0)), .added)
+            XCTAssertEqual(
+                try barred.add(shot(long, 130, cover: CGRect(x: 360, y: 200, width: 40, height: 200))), .added)
+            XCTAssertEqual(barred.height, 730)
+
+            // どこでも重なる内容は、推測でつながない
+            let repeated = try page(same: true)
+            var unsure = Stitcher(ignoring: 40)
+            XCTAssertEqual(try unsure.add(shot(repeated, 0)), .added)
+            XCTAssertEqual(try unsure.add(shot(repeated, 40)), .unchanged)
+            XCTAssertEqual(try unsure.add(shot(repeated, 130)), .lost)
+            XCTAssertEqual(unsure.height, 600)
+        }
+
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         try Clipboard.copy(frame.preview, to: board)

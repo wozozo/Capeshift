@@ -65,18 +65,27 @@ import ScreenCaptureKit
             Task { @MainActor in panel.end(.failure(CancellationError())) }
         }
         let pixels = pixelRect(rect, size: screen.frame.size, width: image.width, height: image.height)
-        guard let crop = image.cropping(to: pixels) else { throw Failure.invalid }
-        // A CGImage crop retains the entire display. Copy only the selected pixels.
-        guard
-            let bitmap = CGContext(
-                data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8,
-                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { throw Failure.invalid }
-        bitmap.draw(crop, in: CGRect(origin: .zero, size: pixels.size))
-        guard let result = bitmap.makeImage() else { throw Failure.invalid }
-        return .image(Frame(result, scale: scale))
+        return .image(Frame(try copied(image, pixels), scale: scale))
     }
+}
+
+func canvas(width: Int, height: Int) throws -> CGContext {
+    guard
+        let bitmap = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { throw Failure.invalid }
+    return bitmap
+}
+
+/// Copies only the selected pixels. A CGImage crop retains the entire image.
+func copied(_ image: CGImage, _ rect: CGRect) throws -> CGImage {
+    guard let crop = image.cropping(to: rect) else { throw Failure.invalid }
+    let bitmap = try canvas(width: crop.width, height: crop.height)
+    bitmap.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+    guard let result = bitmap.makeImage() else { throw Failure.invalid }
+    return result
 }
 
 func pixelRect(_ rect: CGRect, size: CGSize, width: Int, height: Int) -> CGRect {
