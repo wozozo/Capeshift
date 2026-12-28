@@ -17,6 +17,17 @@ public struct ChatView: View {
     /// Counts the changes of the zoom, so that each one shows the notice again.
     @State private var zooms = 0
     @State private var zoomNotice = false
+    /// The question that the composer answers. It follows a new question only after a pause in typing.
+    @State private var answering: ChatQuestion.ID?
+    @State private var highlighted = 0
+    @State private var composing = false
+
+    /// Changes with each key, so that the pause starts again.
+    private struct TypingPause: Equatable {
+        let question: ChatQuestion.ID?
+        let draft: String
+        let composing: Bool
+    }
 
     struct Actions {
         /// Applies the Markdown of an answer. A partial one is still arriving.
@@ -103,7 +114,10 @@ public struct ChatView: View {
                         HStack {
                             Text(chat.title).lineLimit(1)
                             Spacer()
-                            if library.running.contains(chat.id) { ProgressView().controlSize(.small) }
+                            if library.questions[chat.id] != nil {
+                                Image(systemName: "questionmark.bubble").foregroundStyle(.tint)
+                                    .help("Waiting for your answer").accessibilityLabel("Waiting for your answer")
+                            } else if library.running.contains(chat.id) { ProgressView().controlSize(.small) }
                         }
                         .tag(Optional(chat.id))
                         .contextMenu { Button("Delete Chat…", role: .destructive) { deleting = chat } }
@@ -244,7 +258,9 @@ public struct ChatView: View {
 
     private var composer: some View {
         let running = library.selected.map(library.running.contains) ?? false
-        let draft = Binding(
+        let question = library.selected.flatMap { library.questions[$0] }
+        let answers = question != nil && answering == question?.id
+        let draft = answers ? reply : Binding(
             get: { library.drafts[library.selected] ?? "" }, set: { library.drafts[library.selected] = $0 })
         return VStack(alignment: .leading, spacing: 8) {
             if let issue = library.issue {
@@ -255,15 +271,36 @@ public struct ChatView: View {
                 .font(.callout).padding(.horizontal, 12).padding(.vertical, 8)
                 .background(.regularMaterial, in: .rect(cornerRadius: 10))
             }
+            if let question {
+                QuestionCard(
+                    question: question, highlighted: answers && draft.wrappedValue.isEmpty ? highlighted : nil, scale: scale,
+                    choose: { answer(question, with: $0) }, dismiss: { answer(question, with: nil) }
+                )
+                .modifier(ComposerShape())
+            }
             HStack(alignment: .bottom, spacing: 8) {
-                Composer(text: draft, focus: library.focus, scale: scale, send: library.send)
+                Composer(
+                    text: draft, focus: library.focus, scale: scale, composing: $composing,
+                    options: question?.options.count ?? 0,
+                    answerKey: answers ? { key in if let question { press(key, for: question) } } : nil,
+                    send: library.send)
                     .overlay(alignment: .topLeading) {
                         if draft.wrappedValue.isEmpty {
-                            Text("Ask anything…").font(.system(size: 13 * scale)).foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 7)
+                            Text(answers ? "Type your answer…" : "Ask anything…").font(.system(size: 13 * scale)).foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 7)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
-                if running, let id = library.selected {
+                if answers, let question, let id = library.selected {
+                    Button("Dismiss") { answer(question, with: nil) }.buttonStyle(.borderless).help("Dismiss (Esc)")
+                        .frame(height: 30)
+                    Button("Answer") { press(.answer, for: question) }
+                        .disabled(!draft.wrappedValue.isEmpty && draft.wrappedValue.allSatisfy(\.isWhitespace))
+                        .help("Answer (↩)").frame(height: 30)
+                        .background {
+                            Button("Stop") { library.stop(id) }.keyboardShortcut(".").opacity(0).allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                } else if running, let id = library.selected {
                     Button("Stop", systemImage: "stop.circle.fill") { library.stop(id) }
                         .keyboardShortcut(".").help("Stop (⌘.)").modifier(ComposerButton())
                 } else {
@@ -276,6 +313,37 @@ public struct ChatView: View {
             .modifier(ComposerShape())
         }
         .padding(.horizontal, 12).padding(.bottom, 12)
+        .onChange(of: question?.id) {
+            highlighted = 0
+            if let question { AccessibilityNotification.Announcement(question.text).post() }
+        }
+        .task(id: TypingPause(question: question?.id, draft: draft.wrappedValue, composing: composing)) {
+            guard let question, answering != question.id, !composing else { return }
+            // A key meant for the next message must not answer the question.
+            do { try await Task.sleep(for: .seconds(0.5)) } catch { return }
+            answering = question.id
+        }
+    }
+
+    /// What the user is typing as an answer in the selected chat.
+    private var reply: Binding<String> {
+        Binding(
+            get: { library.selected.flatMap { library.replies[$0] } ?? "" },
+            set: { if let id = library.selected { library.replies[id] = $0 } })
+    }
+
+    private func press(_ key: AnswerKey, for question: ChatQuestion) {
+        switch key {
+        case .option(let index): answer(question, with: question.options[index])
+        case .up: highlighted = max(highlighted - 1, 0)
+        case .down: highlighted = min(highlighted + 1, question.options.count - 1)
+        case .answer: answer(question, with: reply.wrappedValue.isEmpty ? question.options[highlighted] : reply.wrappedValue)
+        case .dismiss: answer(question, with: nil)
+        }
+    }
+
+    private func answer(_ question: ChatQuestion, with text: String?) {
+        if let id = library.selected { library.answer(question.id, in: id, with: text) }
     }
 }
 
@@ -338,7 +406,7 @@ private struct TurnView: View, Equatable {
             }
             ForEach(turn.steps ?? []) { StepRow(step: $0, running: turn.state == .running, scale: scale) }
             if !turn.answer.isEmpty { MessageText(text: actions.render(turn.answer, turn.state != .done, scale)) }
-            if !turn.sources.isEmpty { SourceList(sources: turn.sources, scale: scale) }
+            if turn.state != .running && !turn.sources.isEmpty { SourceList(sources: turn.sources, scale: scale) }
             switch turn.state {
             case .running:
                 // The row of a tool shows that it is still running.

@@ -2786,6 +2786,20 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(last(stopping)?.state, .done)
         XCTAssertNil(last(stopping)?.steps)
 
+        // 質問を待つ間のキー
+        for (code, characters, modifiers, empty, composing, expected) in [
+            (18, "1", [], true, false, .option(0)), (20, "3", [], true, false, .option(2)), (83, "1", .numericPad, true, false, .option(0)),
+            (29, "0", [], true, false, nil), (21, "4", [], true, false, nil), (18, "1", .command, true, false, nil),
+            (18, "1", [], false, false, nil), (18, "1", [], true, true, nil),
+            (126, nil, [], true, false, .up), (125, nil, [.function, .numericPad], true, false, .down), (125, nil, [], false, false, nil),
+            (36, "\r", [], true, false, .answer), (76, "\u{3}", [], false, false, .answer), (36, "\r", .shift, true, false, nil),
+            (36, "\r", [], false, true, nil), (53, "\u{1B}", [], false, false, .dismiss), (53, "\u{1B}", [], false, true, nil),
+        ] as [(UInt16, String?, NSEvent.ModifierFlags, Bool, Bool, AnswerKey?)] {
+            XCTAssertEqual(
+                AnswerKey(keyCode: code, characters: characters, modifiers: modifiers, empty: empty, composing: composing, options: 3),
+                expected, "\(code) \(modifiers) \(empty) \(composing)")
+        }
+
         // 変換を確定する↩では送信しない
         let enter = #selector(NSResponder.insertNewline(_:))
         for (command, shift, composing, expected) in [
@@ -2825,6 +2839,32 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(live.string, "")
         XCTAssertFalse(live.hasMarkedText())
         XCTAssertEqual(typed, "")
+
+        // 質問に答えるキーは、入力方法より先に受け取る。変換中かどうかも伝える
+        var pressed = [AnswerKey](), composes = false
+        host.rootView = Composer(
+            text: Binding(get: { typed }, set: { typed = $0 }), focus: 0, composing: Binding(get: { composes }, set: { composes = $0 }),
+            options: 2, answerKey: { pressed.append($0) }) { submitted += 1 }
+        host.layoutSubtreeIfNeeded()
+        func press(_ characters: String, _ code: UInt16) throws {
+            live.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+        }
+        try press("2", 19)
+        try press("\r", 36)
+        XCTAssertEqual(pressed, [.option(1), .answer])
+        XCTAssertEqual(submitted, 1)
+        XCTAssertEqual(live.string, "")
+        live.setMarkedText("ご", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(composes)
+        live.insertText("語", replacementRange: live.markedRange())
+        XCTAssertFalse(composes)
+        live.setMarkedText("ご", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 1, length: 0))
+        XCTAssertTrue(composes)
+        live.unmarkText()
+        XCTAssertFalse(composes)
+        XCTAssertEqual(typed, "語ご")
 
         // 発言の高さは、幅に合わせて折り返した内容に合う
         let long = NSAttributedString(

@@ -14,7 +14,43 @@ enum ComposerKey {
     }
 }
 
+/// What a key does while a question waits for the user.
+enum AnswerKey: Equatable {
+    /// The place of an option, from 0.
+    case option(Int)
+    case up, down, answer, dismiss
+
+    /// Nil leaves the key to the text field.
+    init?(
+        keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags, empty: Bool, composing: Bool, options: Int
+    ) {
+        guard !composing, modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return nil }
+        switch keyCode {
+        case 36, 76: self = .answer
+        case 53: self = .dismiss
+        case 126 where empty: self = .up
+        case 125 where empty: self = .down
+        default:
+            guard empty, let number = characters.flatMap({ Int($0) }), (1...max(options, 1)).contains(number), options > 0
+            else { return nil }
+            self = .option(number - 1)
+        }
+    }
+}
+
 final class ComposerField: NSTextView {
+    /// Returns whether it used the key. Input methods would take digits, so this comes before them.
+    var handleKey: ((NSEvent) -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        if handleKey?(event) != true { super.keyDown(with: event) }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        delegate?.textDidChange?(Notification(name: NSText.didChangeNotification, object: self))
+    }
+
     /// The view reports only confirmed text. The rest belongs to the message too, so that sending or changing the chat
     /// doesn’t lose it.
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -29,6 +65,12 @@ struct Composer: NSViewRepresentable {
     /// Takes the keyboard each time this changes.
     let focus: Int
     var scale: CGFloat = 1
+    /// Whether text is being converted, such as from kana to kanji.
+    var composing: Binding<Bool> = .constant(false)
+    /// How many options the question has that the user is answering.
+    var options = 0
+    /// Nil unless the user is answering a question.
+    var answerKey: ((AnswerKey) -> Void)?
     let send: () -> Void
 
     private var font: NSFont { .systemFont(ofSize: 13 * scale) }
@@ -44,7 +86,19 @@ struct Composer: NSViewRepresentable {
         func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
         func textDidChange(_ notification: Notification) {
-            if let view = notification.object as? NSTextView { parent.text = view.string }
+            guard let view = notification.object as? NSTextView else { return }
+            parent.text = view.string
+            if parent.composing.wrappedValue != view.hasMarkedText() { parent.composing.wrappedValue = view.hasMarkedText() }
+        }
+
+        func handle(_ event: NSEvent, in view: NSTextView) -> Bool {
+            guard let answer = parent.answerKey,
+                let key = AnswerKey(
+                    keyCode: event.keyCode, characters: event.characters, modifiers: event.modifierFlags,
+                    empty: view.string.isEmpty, composing: view.hasMarkedText(), options: parent.options)
+            else { return false }
+            answer(key)
+            return true
         }
 
         func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
@@ -64,8 +118,11 @@ struct Composer: NSViewRepresentable {
         let scroll = ComposerField.scrollableTextView()
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
-        if let view = scroll.documentView as? NSTextView {
+        if let view = scroll.documentView as? ComposerField {
             view.delegate = context.coordinator
+            view.handleKey = { [weak view, coordinator = context.coordinator] event in
+                view.map { coordinator.handle(event, in: $0) } ?? false
+            }
             view.isRichText = false
             view.allowsUndo = true
             view.drawsBackground = false
@@ -83,6 +140,8 @@ struct Composer: NSViewRepresentable {
         if view.string != text {
             if view.hasMarkedText() { view.inputContext?.discardMarkedText() }
             view.string = text
+            // State can’t change during an update.
+            if composing.wrappedValue { DispatchQueue.main.async { [composing] in composing.wrappedValue = view.hasMarkedText() } }
             // Undo would bring back the text of another chat.
             context.coordinator.undo.removeAllActions()
         }

@@ -16,7 +16,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 - **Typing**: key remapping, snippets with automatic expansion, and clipboard history
 - **Translation and summaries**: translate or summarize the text you selected in any app, then copy the result or put it in place of the original (needs an OpenCode Go API key)
 - **AI commands**: write your own prompts and run them on the selected text or the open page, each with the model and reasoning you choose (needs an OpenCode Go API key)
-- **AI chat**: chat with the model you choose in a window of its own, come back to earlier chats, and press ⌘J on a summary or another answer to ask more about it. If you turn it on, the model can search the web while it answers and list its sources, for $0.01 a search (needs an OpenCode Go API key)
+- **AI chat**: chat with the model you choose in a window of its own, come back to earlier chats, and press ⌘J on a summary or another answer to ask more about it. The model can ask you multiple-choice questions while it answers. If you turn it on, the model can search the web while it answers and list its sources, for $0.01 a search (needs an OpenCode Go API key)
 - **Web page summaries**: summarize the page open in Chrome or Safari (needs the [Raycast Companion](https://www.raycast.com/browser-extension) extension and an OpenCode Go API key; the Raycast app isn't needed)
 - **YouTube summaries**: summarize the video open in Chrome or Safari from its captions, with key points and quotes (needs the same extension and API key)
 - **Links and meetings**: open links in a browser or Chrome profile based on rules, see your next event, and join meetings
