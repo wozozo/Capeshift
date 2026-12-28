@@ -1,19 +1,33 @@
 import CommandAPI
 import Foundation
 
+/// A complete answer.
+public struct PanelAnswer {
+    let text: String
+    let keep: (() throws -> Void)?
+
+    /// `keep` saves the answer as a chat. Pass nil if it can’t be continued.
+    public init(_ text: String, keep: (() throws -> Void)? = nil) {
+        self.text = text
+        self.keep = keep
+    }
+}
+
 public struct AnswerActions {
     let copy: (String) -> Void
     let replace: (String, Invocation) -> Void
     let settings: () -> Void
+    let chat: () -> Void
 
-    /// `replace` puts the answer in place of the selected text.
+    /// `replace` puts the answer in place of the selected text. `chat` shows the chat that the answer was saved as.
     public init(
         copy: @escaping (String) -> Void, replace: @escaping (String, Invocation) -> Void,
-        settings: @escaping () -> Void
+        settings: @escaping () -> Void, chat: @escaping () -> Void
     ) {
         self.copy = copy
         self.replace = replace
         self.settings = settings
+        self.chat = chat
     }
 }
 
@@ -21,9 +35,14 @@ public struct AnswerActions {
     typealias Load = AnswerPanel.Load
     /// `partial` is the start of an answer that is still arriving. It can’t be copied yet.
     enum State: Equatable { case loading, partial(String), done(String), failed(String) }
-    enum Key { case copy, replace, cancel }
+    enum Key { case copy, replace, chat, cancel }
 
     @Published private(set) var state = State.loading
+    /// Why the answer couldn’t be continued in a chat.
+    @Published private(set) var problem: String?
+    private var keep: (() throws -> Void)?
+    /// Whether the answer can be continued in a chat.
+    var continues: Bool { keep != nil }
     private let actions: AnswerActions
     private let invocation: Invocation
     /// Whether the answer can take the place of the selected text.
@@ -34,7 +53,7 @@ public struct AnswerActions {
     let markdown: Bool
     private let load: Load
     private let close: () -> Void
-    private var task: Task<String, Error>?
+    private var task: Task<PanelAnswer, Error>?
     private var closed = false
 
     init(
@@ -66,8 +85,9 @@ public struct AnswerActions {
         self.task = nil
         guard !closed else { return }
         switch result {
-        case .success(let text):
-            state = .done(text)
+        case .success(let answer):
+            keep = answer.keep
+            state = .done(answer.text)
             if automatic { handle(.replace) }
         case .failure(let error): state = .failed(error.localizedDescription)
         }
@@ -75,8 +95,18 @@ public struct AnswerActions {
 
     func handle(_ key: Key) {
         if key == .cancel { return finish { _ in } }
+        if key == .chat { return continueInChat() }
         guard case .done(let text) = state, key != .replace || replaces else { return }
         finish { key == .copy ? $0.copy(text) : $0.replace(text, invocation) }
+    }
+
+    /// Closes the panel only once the answer is saved.
+    private func continueInChat() {
+        guard !closed, let keep else { return }
+        do {
+            try keep()
+            finish { $0.chat() }
+        } catch { problem = error.localizedDescription }
     }
 
     /// Runs the action after closing the panel.

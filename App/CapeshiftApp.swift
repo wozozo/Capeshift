@@ -119,7 +119,8 @@ struct CapeshiftApp: App {
             replace: { [weak self] text, context in
                 guard let paster = self?.paster else { return }
                 Task { await paster.paste(text: text, context) }
-            }, settings: { [weak self] in self?.configure(page: .assistant) }))
+            }, settings: { [weak self] in self?.configure(page: .assistant) },
+            chat: { [weak self] in self?.presentChat() }))
     private var runtime: Runtime!
     private var keys: HotKeys!
     private let monitor = KeyMonitor()
@@ -604,9 +605,10 @@ struct CapeshiftApp: App {
         // The panel takes the keyboard, so ⌘C has to reach the app before it opens.
         guard let text = try await selection(context) else { throw Failure.message("Select some text first.") }
         answerPanel.show(context, title: title, loading: loading, replaces: true, automatic: automatic, markdown: markdown) {
-            [assistant] partial in
-            guard let assistant else { throw CancellationError() }
-            return try await ask(assistant, text, partial).text
+            [assistant, chats] partial in
+            guard let assistant, let chats else { throw CancellationError() }
+            let answer = try await ask(assistant, text, partial)
+            return PanelAnswer(answer.text, keep: automatic ? nil : { try chats.start(from: answer) })
         }
     }
 
@@ -618,9 +620,10 @@ struct CapeshiftApp: App {
         }
         let app = context.frontPID.flatMap { NSRunningApplication(processIdentifier: $0) }?.bundleIdentifier
         answerPanel.show(context, title: title, loading: loading, replaces: false, markdown: true) {
-            [pages, assistant] partial in
-            guard let pages, let assistant else { throw CancellationError() }
-            return try await ask(assistant, pages.readPage(in: app), partial).text
+            [pages, assistant, chats] partial in
+            guard let pages, let assistant, let chats else { throw CancellationError() }
+            let answer = try await ask(assistant, pages.readPage(in: app), partial)
+            return PanelAnswer(answer.text, keep: { try chats.start(from: answer) })
         }
     }
 

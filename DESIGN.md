@@ -158,6 +158,8 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - The model can change within a chat, from the next message on. New chats start with the default model.
 - Each chat has one answer at a time; different chats can have theirs at once. If an answer fails, is cut off, or is stopped, what arrived stays with the reason. Try Again replaces only that turn. Nothing is sent again automatically.
 - The question is saved before it is sent, and the answer once it ends. A complete turn never changes. A chat that can't be read isn't listed, overwritten, or deleted.
+- Once a translation, summary, or answer of an AI command is complete, ⌘J continues it in a new chat with the same model, without running the command again. The chat gets the text that was sent and a short form of the request, because the prompts of commands forbid questions about the text. Commands that replace the selection don't offer this.
+- The original text is saved with the chat, only when ⌘J is pressed. If it can't be saved, the answer stays open with the reason.
 - The chat needs only the API key. The switches for selected text and for reading pages don't cover it, because it sends only what the user types.
 
 ### Summarizing pages

@@ -5,7 +5,7 @@ import SwiftUI
 /// Shows text that takes a while to arrive, such as a translation.
 @MainActor public final class AnswerPanel: NSObject, NSWindowDelegate {
     /// Returns the answer. Meanwhile it may show the start of it.
-    public typealias Load = (_ partial: @escaping @MainActor (String) -> Void) async throws -> String
+    public typealias Load = (_ partial: @escaping @MainActor (String) -> Void) async throws -> PanelAnswer
 
     private let actions: AnswerActions
     private var panel: KeyPanel?
@@ -58,12 +58,12 @@ import SwiftUI
         return true
     }
 
-    private static func key(for event: NSEvent) -> AnswerModel.Key? {
+    static func key(for event: NSEvent) -> AnswerModel.Key? {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter: return modifiers.isEmpty ? .copy : modifiers == .command ? .replace : nil
         case kVK_Escape: return modifiers.isEmpty ? .cancel : nil
-        default: return nil
+        default: return modifiers == .command && event.charactersIgnoringModifiers == "j" ? .chat : nil
         }
     }
 }
@@ -112,9 +112,11 @@ struct AnswerView: View {
 
     private var operations: some View {
         HStack(spacing: 16) {
+            if let problem = model.problem { Text(problem).foregroundStyle(.red).lineLimit(1).help(problem) }
             if case .done = model.state {
                 action("Copy", "↩", .copy)
                 if model.replaces { action("Replace Selection", "⌘ ↩", .replace) }
+                if model.continues { action("Continue in Chat", "⌘ J", .chat) }
             }
             action(running ? "Cancel" : "Close", "esc", .cancel)
         }

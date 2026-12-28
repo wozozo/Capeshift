@@ -1752,12 +1752,14 @@ final class CapeshiftTests: XCTestCase {
         }
         // 長い囲みの中の短い囲みは本文として残す
         XCTAssertEqual(answerText("````\n```\n````", markdown: true).string, "```")
-        func makeModel(replaces: Bool = true, automatic: Bool = false, _ load: @escaping () async throws -> String) -> AnswerModel {
+        func makeModel(
+            replaces: Bool = true, automatic: Bool = false, keep: (() throws -> Void)? = nil, _ load: @escaping () async throws -> String) -> AnswerModel {
             AnswerModel(
                 AnswerActions(
                     copy: { log.append("copy " + $0) }, replace: { text, _ in log.append("replace " + text) },
-                    settings: {}),
-                invocation: context, replaces: replaces, automatic: automatic, markdown: false, load: { _ in try await load() }, close: { log.append("close") })
+                    settings: {}, chat: { log.append("chat") }),
+                invocation: context, replaces: replaces, automatic: automatic, markdown: false,
+                load: { _ in PanelAnswer(try await load(), keep: keep) }, close: { log.append("close") })
         }
         for (key, result) in [(AnswerModel.Key.copy, "copy 訳文"), (.replace, "replace 訳文")] {
             log = []
@@ -1782,6 +1784,40 @@ final class CapeshiftTests: XCTestCase {
         model.handle(.copy)
         model.handle(.cancel)
         XCTAssertEqual(log, ["close"])
+        // チャットに移るときは、保存してから閉じて開く
+        log = []
+        model = makeModel(keep: { log.append("keep") }) { "要約" }
+        model.handle(.chat)  // 処理中は何もしない
+        XCTAssertFalse(model.continues)
+        await model.start()
+        XCTAssertTrue(model.continues)
+        model.handle(.chat)
+        model.handle(.chat)
+        XCTAssertEqual(log, ["keep", "close", "chat"])
+        // 保存できなければ回答を残し、コピーはできる
+        log = []
+        model = makeModel(keep: { throw Failure.message("Disk full") }) { "要約" }
+        await model.start()
+        model.handle(.chat)
+        XCTAssertEqual(log, [])
+        XCTAssertEqual(model.problem, "Disk full")
+        XCTAssertEqual(model.state, .done("要約"))
+        model.handle(.copy)
+        XCTAssertEqual(log, ["close", "copy 要約"])
+        // 引き継げない回答では何もしない
+        log = []
+        model = makeModel { "要約" }
+        await model.start()
+        model.handle(.chat)
+        XCTAssertFalse(model.continues)
+        XCTAssertEqual(log, [])
+        for (code, modifiers, expected) in [
+            (kVK_ANSI_J, cmdKey, AnswerModel.Key.chat), (kVK_ANSI_J, 0, nil), (kVK_ANSI_J, cmdKey | shiftKey, nil),
+            (kVK_Return, cmdKey, .replace),
+        ] as [(Int, Int, AnswerModel.Key?)] {
+            let event = try XCTUnwrap(KeyPanel.event(key: UInt32(code), modifiers: UInt32(modifiers)))
+            XCTAssertEqual(AnswerPanel.key(for: event), expected)
+        }
         // 自動の置き換えは、完成した回答だけで行う
         log = []
         model = makeModel(automatic: true) { "訳文" }
@@ -1795,11 +1831,11 @@ final class CapeshiftTests: XCTestCase {
         var late: CheckedContinuation<String, Error>?
         var arrive: ((String) -> Void)!
         model = AnswerModel(
-            AnswerActions(copy: { _ in }, replace: { text, _ in log.append("replace " + text) }, settings: {}),
+            AnswerActions(copy: { _ in }, replace: { text, _ in log.append("replace " + text) }, settings: {}, chat: {}),
             invocation: context, replaces: true, automatic: true, markdown: false,
             load: { partial in
                 arrive = partial
-                return try await withCheckedThrowingContinuation { late = $0 }
+                return PanelAnswer(try await withCheckedThrowingContinuation { late = $0 })
             }, close: { log.append("close") })
         let abandoned = Task { [model] in await model.start() }
         while late == nil { await Task.yield() }
@@ -1812,11 +1848,11 @@ final class CapeshiftTests: XCTestCase {
         var show: ((String) -> Void)!
         var finish: CheckedContinuation<String, Error>?
         model = AnswerModel(
-            AnswerActions(copy: { log.append("copy " + $0) }, replace: { _, _ in }, settings: {}), invocation: context,
+            AnswerActions(copy: { log.append("copy " + $0) }, replace: { _, _ in }, settings: {}, chat: {}), invocation: context,
             replaces: true, markdown: false,
             load: { partial in
                 show = partial
-                return try await withCheckedThrowingContinuation { finish = $0 }
+                return PanelAnswer(try await withCheckedThrowingContinuation { finish = $0 })
             }, close: {})
         let streaming = Task { [model] in await model.start() }
         while finish == nil { await Task.yield() }
