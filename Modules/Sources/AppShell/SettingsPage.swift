@@ -56,7 +56,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     /// The names of the settings on the page, for the search.
     var settings: [String] {
         switch self {
-        case .general: ["Launch at Login", "Screen Recording", "Accessibility", "Automation"]
+        case .general: ["Launch at Login", "Appearance", "Screen Recording", "Accessibility", "Automation"]
         case .commands: []
         case .keyboard: ["Enable Key Remapping", "Rules", "Enable F18 Layer"]
         case .sync: ["Sync on This Mac", "Create Sync Folder", "Connect Existing Folder", "Local Backups"]

@@ -219,7 +219,7 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |
 | `Backups/settings.json` | Shared settings from before each of the last 5 applies | No |
 
-Usage counts and the text size of chats are kept in UserDefaults, and launch at login is kept in macOS login items.
+Usage counts, the text size of chats, and the appearance are kept in UserDefaults, and launch at login is kept in macOS login items.
 
 ## Syncing between Macs
 

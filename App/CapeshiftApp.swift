@@ -214,6 +214,7 @@ struct CapeshiftApp: App {
         for key in ["NSAutomaticQuoteSubstitutionEnabled", "NSAutomaticDashSubstitutionEnabled"] {
             UserDefaults.standard.set(false, forKey: key)
         }
+        Appearance.applySaved()
         let show = Action(summon) { [weak self] _, context in
             await self?.present(context)
             return .none

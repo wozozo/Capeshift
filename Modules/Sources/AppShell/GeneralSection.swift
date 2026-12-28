@@ -4,6 +4,7 @@ import SwiftUI
 struct GeneralSection: View {
     @State private var status = SMAppService.mainApp.status
     @State private var error: String?
+    @AppStorage(Appearance.key) private var appearance = Appearance.auto
 
     var body: some View {
         Section {
@@ -25,6 +26,12 @@ struct GeneralSection: View {
                     Text(message).foregroundStyle(.red)
                 }
             }
+        }
+        Section {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .onChange(of: appearance) { appearance.apply() }
         }
     }
 
