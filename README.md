@@ -13,6 +13,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 - **Search and launch**: find apps and commands, search the web, calculate, convert units and currencies, open saved links (Quicklinks), and run shortcuts from the Shortcuts app
 - **Capture**: capture an area, join a scrolling area into one tall image, copy text from the screen, and annotate with arrows, text, mosaic, or blackout
 - **Windows**: halves, quarters, thirds, two thirds, maximize, and moving between displays
+- **Mouse**: customize an MX Master 4 on a Logi Bolt USB receiver. Assign buttons per app, run Capeshift commands, tune both scroll wheels and adjust SmartShift, hardware DPI, sensitivity and pointer acceleration.
 - **Typing**: key remapping, snippets with automatic expansion, and clipboard history
 - **Translation and summaries**: translate or summarize the text you selected in any app, then copy the result or put it in place of the original (needs an OpenCode Go API key)
 - **AI commands**: write your own prompts and run them on the selected text or the open page, each with the model and reasoning you choose (needs an OpenCode Go API key)
@@ -54,6 +55,17 @@ The palette opens when you start the app. After that, press **⌥ Space** or use
 
 Press ⌘, to open Settings. Assign keys in Apps & Commands, or in Windows for window commands. Clipboard history, snippet expansion, key remapping, translation and summaries, reading web pages, and calendar events are off by default.
 
+### MX Master 4
+
+Open **Settings → Mouse**. Control starts off. Choose All Apps or add an app, then select an assignment next to a button. Use All Apps removes one override. Native leaves that button with the mouse. Do Nothing suppresses it. If a local migration preview is available, review it before applying.
+
+1. Quit other mouse control software, including SteerMouse Manager in Activity Monitor. Closing its settings window alone may leave the manager running.
+2. Click Refresh, then Enable. Grant Accessibility when asked. If the top button is still reserved after the other utility has quit, use Release Top Button and Retry.
+3. Try Identify Button and press the control you want to find. In Wheel, turn on each custom axis separately. In Pointer, choose Use macOS Settings, Fine-tune macOS or Custom Curve. The last two require a dedicated Bolt receiver. Adjust sensitivity and acceleration separately from the hardware DPI. Hold the comparison control to try the original settings.
+4. Choose Restore and Stop in Mouse or the menu bar before switching back to another utility. If recovery is pending, reconnect the same mouse and retry. Keep the receiver connected until restoration completes.
+
+Mouse settings stay on this Mac. The current implementation requires one Bolt receiver and supports the tested MX Master 4 model only.
+
 ## Permissions
 
 Searching and opening apps need no permissions. Capeshift asks for the others when a feature needs them.
@@ -61,7 +73,8 @@ Searching and opening apps need no permissions. Capeshift asks for the others wh
 | Permission | Used for |
 |---|---|
 | Screen Recording | Capture and text recognition |
-| Accessibility | Arranging windows, pasting, reading the selected text, snippet expansion, key remapping, screen lock, and media playback |
+| Input Monitoring | Access to the mouse receiver if required by macOS |
+| Accessibility | Mouse assignments, arranging windows, pasting, reading the selected text, snippet expansion, key remapping, screen lock, and media playback |
 | Automation | Switching appearance, restarting, emptying the Trash, and similar actions |
 | Calendars | Showing events and joining meetings |
 

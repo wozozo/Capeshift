@@ -20,6 +20,9 @@ import IOKit.hidsystem
 
     private func run(_ command: SystemCommand, front: Int32?) async throws {
         switch command {
+        case .missionControl:
+            _ = try await NSWorkspace.shared.openApplication(
+                at: URL(filePath: "/System/Applications/Mission Control.app"), configuration: .init())
         case .appearance:
             try await script(
                 "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")

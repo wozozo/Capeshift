@@ -124,6 +124,8 @@ struct CapeshiftApp: App {
     private var runtime: Runtime!
     private var keys: HotKeys!
     private let monitor = KeyMonitor()
+    private var mouse: MouseController?
+    private var mouseSetup: MousePreferences?
     private var layer: Layer!
     private var remapper: Remapper!
     private var issues = [String]()
@@ -357,6 +359,23 @@ struct CapeshiftApp: App {
         }
         remapper.onFailure = { [weak self] message in self?.desktop.notice(message, error: true) }
         remapper.restore()
+        do {
+            mouse = try MouseController(
+                store.load("mouse", default: MousePreferences()),
+                recovery: store.load("mouse-recovery", default: MouseRecovery()), monitor: monitor,
+                save: { [store] in try store.save($0, as: "mouse") },
+                journal: { [store] in try store.save($0, as: "mouse-recovery") },
+                recording: { [weak self] in self?.keys.recording != nil || self?.remapper.recording == true },
+                command: { [weak self] id in
+                    guard let self, !keys.disabled.contains(id), let item = keys.target(id),
+                        item.info.input == .none, item.value.kind == .none
+                    else { return }
+                    trigger(id)
+                })
+            mouseSetup = try store.load("mouse-setup", default: Optional<MousePreferences>.none)
+        } catch { issues.append(error.localizedDescription) }
+        desktop.pauseMouse = { [weak self] in self?.mouse?.setEnabled(false) }
+        desktop.mouseEnabled = { [weak self] in self?.mouse?.enabled == true }
         startRates()
         startQuicklinks()
         startAppleShortcuts()
@@ -678,6 +697,12 @@ struct CapeshiftApp: App {
         if history.recording { watcher.start() } else { watcher.stop() }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let mouse else { return .terminateNow }
+        mouse.terminate { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
+        return .terminateLater
+    }
+
     private var global: [Descriptor] { [summon] + runtime.catalog.filter { $0.input == .none } }
 
     private var menuSections: [[Descriptor]] {
@@ -761,6 +786,12 @@ struct CapeshiftApp: App {
                 AssistantSettings(assistant, commands: aiCommands)
                 PageSettings(pages)
             case .sync: SyncSettings(sync)
+            case .mouse:
+                if let mouse = self?.mouse {
+                    MouseSettings(mouse, keys: keys, remapper: remapper, setup: self?.mouseSetup)
+                } else {
+                    Text("Mouse settings could not be loaded.")
+                }
             case .keyboard:
                 RemapSettings(remapper, keys: keys)
                 LayerSettings(layer)

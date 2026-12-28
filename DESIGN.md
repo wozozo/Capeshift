@@ -2,6 +2,8 @@
 
 This document describes the module boundaries, behavior, and sync format of the current implementation. For an overview, build steps, basic usage, and the list of permissions, see [README.md](README.md).
 
+See [Mouse settings](MOUSE.md) for the MX Master 4 design, migration and validation status.
+
 ## Modules
 
 Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and a Swift package (`Modules/`). It uses no external libraries.
@@ -20,7 +22,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | CapeshiftApp | Startup order, dependency wiring, workflows, the order of steps for pasting and expanding snippets | Only connects features to each other |
 | AppShell | The palette, history, snippet search, confirmation, and settings screens; the menu bar; the chat window; restoring focus | Doesn't decide search ranking or interpret keys |
 | CommandRuntime | Registering definitions and handlers, type checking, running and canceling | Has no branches for individual command IDs. Leaves the Screen Recording check to an injected handler |
-| Input | Hotkeys, turned-off items, the F18 layer, key remapping, keyword detection, sending keys | Returns as soon as it has sent a run request. Doesn't call UI or capture code |
+| Input | MX Master 4 control, hotkeys, turned-off items, the F18 layer, key remapping, keyword detection, sending keys | Returns as soon as it has sent a run request. Doesn't call UI or capture code |
 | Launcher | The app index, merging and ranking candidates, usage counts, launching | Doesn't handle history |
 | Capture | Capturing the screen, area selection, preventing concurrent captures | Doesn't decide what happens to the capture |
 | ImageAccess | Immutable images and references to them, writing PNGs | Doesn't add to history |
@@ -216,6 +218,9 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `remaps.json` | Key remapping rules and whether remapping is on | Optional, except the on/off state |
 | `browsers.json` | Rules, where links open, chooser items, profiles | Optional, except the profile list and photos |
 | `disabled.json` | Turned-off apps and commands | No |
+| `mouse.json` | Paired MX Master 4, enabled state, button profiles, scrolling and device settings | No |
+| `mouse-recovery.json` | Original, pending and last verified hardware values for recovery | No |
+| `mouse-setup.json` | Optional local assignment preset for review | No |
 | `layer.json` | Whether the F18 layer is on | No |
 | `history.json` | Whether history is on, retention period, excluded apps | No |
 | `calendar.json` | Event display settings | No |

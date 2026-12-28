@@ -2,6 +2,7 @@ import CommandAPI
 import Foundation
 
 enum SystemCommand: String, CaseIterable {
+    case missionControl
     case appearance, sleep, sleepDisplays, screenSaver, lock, restart, shutDown, logOut
     case mute, volumeUp, volumeDown, volume0, volume25, volume50, volume75, volume100
     case playPause, nextTrack, previousTrack
@@ -10,6 +11,7 @@ enum SystemCommand: String, CaseIterable {
 
     var info: Descriptor {
         switch self {
+        case .missionControl: describe("Mission Control", "rectangle.3.group")
         case .appearance:
             describe("Toggle Appearance", "circle.lefthalf.filled", ["dark mode", "light mode", "theme"])
         case .sleep: describe("Sleep", "moon.zzz")

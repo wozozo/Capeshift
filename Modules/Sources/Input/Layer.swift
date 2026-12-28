@@ -38,6 +38,8 @@ struct LayerState {
         return .invoke(command)
     }
 
+    mutating func cancelTap() { if pressed { used = true } }
+
     var pressed: Bool { start != nil }
     var holding: Bool { start != nil && !used }
     mutating func reset() {

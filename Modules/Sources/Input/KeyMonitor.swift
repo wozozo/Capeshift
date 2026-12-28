@@ -166,6 +166,14 @@ private final class KeyWorker: Thread {
         }
     }
 
+    func mouseBoundary() {
+        adoptPending(via: nil)
+        flush(via: nil)
+        _ = pipeline.handle(KeyInput(kind: .pointer, key: 0, modifiers: [], repeating: false, time: 0))
+        pipeline.layer?.cancelTap()
+        hideHint()
+    }
+
     @objc func clear() {
         adoptPending(via: nil)
         flush(via: nil)
@@ -447,7 +455,7 @@ private func keyEvent(_ stroke: KeyStroke, down: Bool, like original: CGEvent? =
     try send(.copy)
 }
 
-@MainActor private func send(_ stroke: KeyStroke) throws {
+@MainActor func send(_ stroke: KeyStroke) throws {
     guard KeyMonitor.isTrusted(prompt: false) else { throw Failure.accessibility }
     guard let events = pressing([stroke]) else { throw Failure.invalid }
     post(events, via: nil)
@@ -533,6 +541,16 @@ private func keyEvent(_ stroke: KeyStroke, down: Bool, like original: CGEvent? =
     }
 
     func onFailure(_ handler: @escaping () -> Void) { failureHandlers.append(handler) }
+
+    func mouseBoundary(_ completion: @escaping @MainActor () -> Void) {
+        guard let worker else { completion(); return }
+        let finish = { DispatchQueue.main.async { completion() } }
+        let accepted = worker.submit({ [weak worker] in
+            worker?.mouseBoundary()
+            finish()
+        }, abandon: finish)
+        if !accepted { completion() }
+    }
 
     private func clear() {
         guard let worker, worker.isExecuting else { return }

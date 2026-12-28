@@ -4,6 +4,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
     case commands = "Apps & Commands"
     case keyboard = "Keyboard"
+    case mouse = "Mouse"
     case sync = "Sync"
     case search = "Search"
     case windows = "Windows"
@@ -14,7 +15,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case quicklinks = "Quicklinks"
     case assistant = "AI"
 
-    static let main: [Self] = [.general, .commands, .keyboard, .sync]
+    static let main: [Self] = [.general, .commands, .keyboard, .mouse, .sync]
     static let features: [Self] = [
         .search, .windows, .calendar, .browsers, .clipboard, .snippets, .quicklinks, .assistant,
     ]
@@ -26,6 +27,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .general: "gearshape.fill"
         case .commands: "command"
         case .keyboard: "keyboard.fill"
+        case .mouse: "computermouse.fill"
         case .sync: "arrow.triangle.2.circlepath"
         case .search: "magnifyingglass"
         case .windows: "rectangle.split.2x1.fill"
@@ -49,7 +51,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .snippets: "Insert text you use often with a few keys."
         case .quicklinks: "Open saved links from the palette."
         case .assistant: "Translate and summarize text with an AI model."
-        case .general, .commands, .keyboard, .sync: nil
+        case .general, .commands, .keyboard, .mouse, .sync: nil
         }
     }
 
@@ -58,6 +60,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: ["Launch at Login", "Appearance", "Screen Recording", "Accessibility", "Automation"]
         case .commands: []
+        case .mouse: ["MX Master 4", "Buttons", "Wheel", "SmartShift", "Pointer", "Sensitivity", "Acceleration", "DPI"]
         case .keyboard: ["Enable Key Remapping", "Rules", "Enable F18 Layer"]
         case .sync: ["Sync on This Mac", "Create Sync Folder", "Connect Existing Folder", "Local Backups"]
         case .search: ["Input Mode on Open", "Web Search", "Default Engine", "Search Keywords"]

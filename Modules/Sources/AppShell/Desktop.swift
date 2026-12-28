@@ -28,6 +28,11 @@ private final class RecognitionPanel: NSPanel {
     private var recognition: RecognitionPanel?
     private var toast: NSPanel?
     private var timeout: Task<Void, Never>?
+    public var mouseEnabled: () -> Bool = { false }
+    public var pauseMouse: () -> Void = {}
+    private let pauseItem = NSMenuItem(title: "Restore and Stop Mouse Control", action: #selector(stopMouse), keyEquivalent: "")
+    @objc private func stopMouse() { pauseMouse() }
+
     public var open: (String) -> Void = { _ in }
     /// The ID of the first permission on the General page, to scroll to.
     public static let permissions = "permissions"
@@ -60,6 +65,8 @@ private final class RecognitionPanel: NSPanel {
                 add(item, to: submenu)
             }
         }
+        pauseItem.target = self
+        menu.addItem(pauseItem)
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Quit Capeshift", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -77,6 +84,7 @@ private final class RecognitionPanel: NSPanel {
 
     /// Shortcuts can change in the settings after the menu is built.
     public func menuNeedsUpdate(_ menu: NSMenu) {
+        pauseItem.isHidden = !mouseEnabled()
         for entry in menu.items {
             guard let id = entry.representedObject as? String else { continue }
             let shortcut = menuKey(id)
