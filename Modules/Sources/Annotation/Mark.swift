@@ -1,6 +1,11 @@
 import Foundation
 
-enum Tool: CaseIterable { case pen, arrow, rectangle, text, mosaic, blackOut }
+enum Tool: CaseIterable {
+    case pen, arrow, rectangle, text, mosaic, blackOut
+
+    /// Whether it uses the chosen color and size.
+    var hasStyle: Bool { self != .mosaic && self != .blackOut }
+}
 
 enum Ink: CaseIterable { case red, yellow, green, blue, black, white }
 

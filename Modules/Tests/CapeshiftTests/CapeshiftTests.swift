@@ -390,14 +390,14 @@ final class CapeshiftTests: XCTestCase {
         session.change { $0.undo() }
         let untouched = try await session.finish(nil)
         XCTAssertEqual(try pixels(XCTUnwrap(untouched).pixels)(550, 250), original(550, 250))
-        // 範囲を選んだ後に撮り方を選べる。選ぶ前なら範囲を引き直せる
+        // 範囲を選んだ後に、その場で描いたり撮り方を選んだりできる。描く前なら範囲を引き直せる
         do {
-            func picker(asks: Bool) -> (SelectionView, () -> [Selection]) {
+            func picker(draws: Bool) -> (SelectionView, () -> [Selection]) {
                 let panel = SelectionPanel(
                     contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
                     backing: .buffered, defer: true)
                 let view = SelectionView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-                view.asks = asks
+                if draws { view.makeMarkup = { AreaMarkup(Frame(try copied(photo.pixels, CGRect(origin: .zero, size: $0.size)))) } }
                 panel.contentView = view
                 var results: [Selection] = []
                 panel.finish = { if case .success(let selection) = $0 { results.append(selection) } }
@@ -423,29 +423,75 @@ final class CapeshiftTests: XCTestCase {
                             keyCode: key)))
             }
             let first = CGRect(x: 100, y: 100, width: 300, height: 200)
-            let (plain, taken) = picker(asks: false)
+            let (plain, taken) = picker(draws: false)
             try drag(plain, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
-            XCTAssertEqual(taken(), [Selection(rect: first, scrolls: false)])
+            XCTAssertEqual(taken(), [Selection(rect: first, mode: .still)])
 
-            let (asking, chosen) = picker(asks: true)
+            let (asking, chosen) = picker(draws: true)
             try press(asking, 36)
             try drag(asking, from: CGPoint(x: 500, y: 450), to: CGPoint(x: 560, y: 500))
-            XCTAssertEqual(asking.subviews.count, 1)
+            XCTAssertEqual(asking.subviews.count, 2)
             try drag(asking, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
-            XCTAssertEqual(asking.subviews.count, 1)
+            XCTAssertEqual(asking.subviews.count, 2)
             // メニューの余白を押しても、範囲は変わらない
-            let edge = try XCTUnwrap(asking.subviews.first).frame
+            let edge = try XCTUnwrap(asking.subviews.last).frame
             try drag(asking, from: CGPoint(x: edge.minX + 1, y: edge.midY), to: CGPoint(x: edge.minX + 9, y: edge.maxY))
-            XCTAssertEqual(asking.subviews.count, 1)
+            XCTAssertEqual(asking.subviews.count, 2)
             XCTAssertEqual(chosen(), [])
             // Return は普通のスクリーンショット
             try press(asking, 36)
-            XCTAssertEqual(chosen(), [Selection(rect: first, scrolls: false)])
+            XCTAssertEqual(chosen(), [Selection(rect: first, mode: .still)])
 
-            let (scrolling, scrolled) = picker(asks: true)
-            try drag(scrolling, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
-            scrolling.choose(scrolls: true)
-            XCTAssertEqual(scrolled(), [Selection(rect: first, scrolls: true)])
+            for mode in [Selection.Mode.copy, .save, .scroll] {
+                let (view, results) = picker(draws: true)
+                try drag(view, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
+                view.choose(mode)
+                XCTAssertEqual(results(), [Selection(rect: first, mode: mode)])
+            }
+
+            let (drawing, drawn) = picker(draws: true)
+            try drag(drawing, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 400, y: 300))
+            let markup = try XCTUnwrap(drawing.markup as? AreaMarkup)
+            let middle = CGPoint(x: 250, y: 200)
+            func hit(_ point: CGPoint) -> NSView? { drawing.hitTest(drawing.convert(point, to: drawing.superview)) }
+            // 道具を選ぶまでは、範囲の中のドラッグも引き直しになる
+            XCTAssertTrue(hit(middle) === drawing)
+            XCTAssertNil(markup.styles)
+            markup.choose(.blackOut)
+            XCTAssertNil(markup.styles)
+            markup.choose(.arrow)
+            XCTAssertNotNil(markup.styles)
+            markup.choose(.blackOut)
+            let canvas = try XCTUnwrap(hit(middle) as? AnnotationCanvas)
+            for (type, point) in [
+                (NSEvent.EventType.leftMouseDown, CGPoint(x: 150, y: 150)), (.leftMouseDragged, middle), (.leftMouseUp, middle),
+            ] {
+                let event = try XCTUnwrap(
+                    NSEvent.mouseEvent(
+                        with: type, location: drawing.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                switch type {
+                case .leftMouseDown: canvas.mouseDown(with: event)
+                case .leftMouseDragged: canvas.mouseDragged(with: event)
+                default: canvas.mouseUp(with: event)
+                }
+            }
+            XCTAssertTrue(markup.hasMarks)
+            // 描いた後は、範囲の引き直しでもスクロール撮影でも描いたものを失わない
+            try drag(drawing, from: CGPoint(x: 500, y: 450), to: CGPoint(x: 560, y: 500))
+            drawing.choose(.scroll)
+            XCTAssertEqual(drawn(), [])
+            XCTAssertTrue(drawing.markup === markup)
+            let output = try await markup.finish().pixels
+            XCTAssertEqual([output.width, output.height], [300, 200])
+            let plainArea = try pixels(copied(photo.pixels, CGRect(origin: .zero, size: first.size)))
+            let (blacked, untouchedArea) = (try pixels(output)(100, 75), try pixels(output)(20, 20))
+            XCTAssertEqual(blacked, black)
+            XCTAssertEqual(untouchedArea, plainArea(20, 20))
+            markup.undo()
+            XCTAssertFalse(markup.hasMarks)
+            drawing.choose(.scroll)
+            XCTAssertEqual(drawn(), [Selection(rect: first, mode: .scroll)])
         }
 
         // 普通の画像は全体を収め、縦長の画像だけを幅に合わせる。拡大はしない

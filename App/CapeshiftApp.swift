@@ -167,7 +167,7 @@ struct CapeshiftApp: App {
             Descriptor(
                 "screen.preview", "Capture Area", "viewfinder",
                 aliases: ["ss", "screenshot", "capture", "scroll"], needsScreen: true),
-            ["capture.choose", "overlay.show"]
+            ["capture.choose"]
         ),
         (
             Descriptor(
@@ -270,6 +270,18 @@ struct CapeshiftApp: App {
             ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions, workflows: workflows
         ) {
             await MainActor.run { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
+        }
+        camera.markup = { AreaMarkup($0) }
+        camera.deliver = { [weak self] frame, destination, context in
+            guard let self else { return }
+            let delivered =
+                switch destination {
+                case .preview: false
+                case .clipboard: await self.perform(Candidate(writeImage.info, value: .image(frame)), context)
+                case .file: await self.perform(Candidate(savePNG.info, value: .image(frame)), context)
+                }
+            // Also keeps the image if saving was canceled.
+            if !delivered { _ = try await self.overlay.action.run(.image(frame), context) }
         }
         editor.copy = { [weak self] frame, context in
             await self?.perform(Candidate(writeImage.info, value: .image(frame)), context) ?? false

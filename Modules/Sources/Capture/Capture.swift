@@ -6,23 +6,37 @@ import ScreenCaptureKit
 @MainActor public final class Camera {
     private var busy = false
     private var picker: SelectionPanel?
+    public enum Destination { case preview, clipboard, file }
+    /// Draws on the selected area in `choiceAction`.
+    public var markup: ((Frame) -> any Markup)?
+    /// Receives the image of `choiceAction`.
+    public var deliver: (Frame, Destination, Invocation) async throws -> Void = { _, _, _ in }
     public init() {}
 
     public var action: Action {
-        action(
+        Action(
             Descriptor(
                 "capture.region", "Select Area", "viewfinder", output: .image,
-                visible: false, needsScreen: true), asks: false, capture: still)
+                visible: false, needsScreen: true)
+        ) { @MainActor _, context in
+            .image(try await self.capture(context.display, markup: nil).frame)
+        }
     }
 
-    /// Asks after the selection whether to capture the area as it is or while the user scrolls.
+    /// Lets the user draw on the selected area, or capture it while scrolling, and choose where the image goes.
     public var choiceAction: Action {
-        action(
-            Descriptor(
-                "capture.choose", "Select Area and Mode", "viewfinder", output: .image, visible: false,
-                needsScreen: true), asks: true
-        ) { area in
-            area.scrolls ? try await self.scroll(area) : try self.still(area)
+        Action(
+            Descriptor("capture.choose", "Select and Draw", "viewfinder", visible: false, needsScreen: true)
+        ) { @MainActor _, context in
+            let (frame, mode) = try await self.capture(context.display, markup: self.markup)
+            let destination: Destination =
+                switch mode {
+                case .still, .scroll: .preview
+                case .copy: .clipboard
+                case .save: .file
+                }
+            try await self.deliver(frame, destination, context)
+            return .none
         }
     }
 
@@ -34,27 +48,32 @@ import ScreenCaptureKit
         let snapshot: CGImage
         /// The selected part of the display, from its top left corner.
         let pixels: CGRect
-        let scrolls: Bool
+        let mode: Selection.Mode
+        /// The selected part with the drawing on it.
+        let drawn: Frame?
     }
 
-    private func action(
-        _ info: Descriptor, asks: Bool, capture: @escaping @MainActor (Area) async throws -> Frame
-    ) -> Action {
-        Action(info) { _, context in
-            do { return .image(try await self.exclusively { try await capture(self.select(context.display, asks: asks)) }) }
-            catch let error as SCStreamError where error.code == .userDeclined { throw Failure.permission }
-        }
+    private func capture(
+        _ display: UInt32, markup: ((Frame) -> any Markup)?
+    ) async throws -> (frame: Frame, mode: Selection.Mode) {
+        do {
+            return try await exclusively {
+                let area = try await select(display, markup: markup)
+                if area.mode == .scroll { return (try await scroll(area), area.mode) }
+                return (try area.drawn ?? still(area.snapshot, area.pixels, on: area.screen), area.mode)
+            }
+        } catch let error as SCStreamError where error.code == .userDeclined { throw Failure.permission }
     }
 
-    private func exclusively(_ work: () async throws -> Frame) async throws -> Frame {
+    private func exclusively<Result>(_ work: () async throws -> Result) async throws -> Result {
         guard !busy else { throw Failure.busy }
         busy = true
         defer { busy = false }
         return try await work()
     }
 
-    private func still(_ area: Area) throws -> Frame {
-        Frame(try copied(area.snapshot, area.pixels), scale: area.screen.backingScaleFactor)
+    private func still(_ snapshot: CGImage, _ pixels: CGRect, on screen: NSScreen) throws -> Frame {
+        Frame(try copied(snapshot, pixels), scale: screen.backingScaleFactor)
     }
 
     private func scroll(_ area: Area) async throws -> Frame {
@@ -91,7 +110,7 @@ import ScreenCaptureKit
         return Frame(try await joiner.image(), scale: scale)
     }
 
-    private func select(_ id: UInt32, asks: Bool) async throws -> Area {
+    private func select(_ id: UInt32, markup: ((Frame) -> any Markup)?) async throws -> Area {
         defer {
             picker?.orderOut(nil)
             picker = nil
@@ -108,6 +127,8 @@ import ScreenCaptureKit
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hasShadow = false
+        // The app usually stays in the background.
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.setFrame(screen.frame, display: false)
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first(where: { $0.displayID == id }) else {
@@ -123,11 +144,14 @@ import ScreenCaptureKit
         config.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         try Task.checkCancellation()
+        func pixels(_ rect: CGRect) -> CGRect {
+            pixelRect(rect, size: screen.frame.size, width: image.width, height: image.height)
+        }
+        let view = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size))
+        view.snapshot = NSImage(cgImage: image, size: screen.frame.size)
+        if let markup { view.makeMarkup = { markup(try self.still(image, pixels($0), on: screen)) } }
         let selection: Selection = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let view = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size))
-                view.snapshot = NSImage(cgImage: image, size: screen.frame.size)
-                view.asks = asks
                 panel.contentView = view
                 panel.finish = { result in continuation.resume(with: result) }
                 panel.makeKeyAndOrderFront(nil)
@@ -136,11 +160,10 @@ import ScreenCaptureKit
         } onCancel: {
             Task { @MainActor in panel.end(.failure(CancellationError())) }
         }
-        let pixels = pixelRect(
-            selection.rect, size: screen.frame.size, width: image.width, height: image.height)
         return Area(
-            filter: filter, excludesOwnWindows: !own.isEmpty, screen: screen, snapshot: image, pixels: pixels,
-            scrolls: selection.scrolls)
+            filter: filter, excludesOwnWindows: !own.isEmpty, screen: screen, snapshot: image,
+            pixels: pixels(selection.rect), mode: selection.mode,
+            drawn: selection.mode == .scroll ? nil : try await view.markup?.finish())
     }
 }
 

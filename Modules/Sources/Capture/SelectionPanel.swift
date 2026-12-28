@@ -1,10 +1,17 @@
+import ImageAccess
 import SwiftUI
 
 struct Selection: Equatable {
     /// From the top left corner of the display, in points.
     let rect: CGRect
-    /// Whether to capture what the area shows while the user scrolls.
-    let scrolls: Bool
+    let mode: Mode
+
+    enum Mode {
+        /// As it is, with anything drawn on it.
+        case still, copy, save
+        /// What the area shows while the user scrolls.
+        case scroll
+    }
 }
 
 final class SelectionPanel: NSPanel {
@@ -17,38 +24,58 @@ final class SelectionPanel: NSPanel {
     }
     override func resignKey() {
         super.resignKey()
+        // Another app taking the keyboard shouldn’t throw away a drawing.
+        if (contentView as? SelectionView)?.markup?.hasMarks == true { return }
         end(.failure(CancellationError()))
     }
 }
 
 final class SelectionView: NSView {
     var snapshot: NSImage?
-    /// Shows a menu once an area is selected, instead of ending at once.
-    var asks = false
-    private var modeBar: NSView?
+    /// Set to show a bar once an area is selected, instead of ending at once.
+    var makeMarkup: ((CGRect) throws -> any Markup)?
+    /// Draws on the selected area while the bar is shown.
+    private(set) var markup: (any Markup)?
+    private var modeBar: NSHostingView<SelectionMenu>?
+    private var styleBar: NSView?
     private var start: CGPoint?
     private var selection = CGRect.zero
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
-        if let modeBar { addCursorRect(modeBar.frame, cursor: .arrow) }
+        for bar in [modeBar, styleBar].compactMap({ $0 }) { addCursorRect(bar.frame, cursor: .arrow) }
     }
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 53: cancelOperation(nil)
-        case 36, 76: if modeBar != nil { choose(scrolls: false) }
+        case 36, 76: if modeBar != nil { choose(.still) }
         default: break
         }
     }
     override func cancelOperation(_ sender: Any?) {
         (window as? SelectionPanel)?.end(.failure(CancellationError()))
     }
-    override func rightMouseDown(with event: NSEvent) { cancelOperation(nil) }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let markup, let (key, shift) = event.commandKey else { return super.performKeyEquivalent(with: event) }
+        switch (key, shift) {
+        case ("z", _): shift ? markup.redo() : markup.undo()
+        case ("c", false) where !markup.isTyping: choose(.copy)
+        case ("s", false): choose(.save)
+        case ("\r", false): choose(.still)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        if markup?.hasMarks != true { cancelOperation(nil) }
+    }
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        // A click between the buttons keeps the area.
-        if let modeBar, modeBar.frame.contains(point) { return }
+        // A click between the buttons keeps the area, and so does a drawing.
+        if markup?.hasMarks == true || [modeBar, styleBar].contains(where: { $0?.frame.contains(point) == true }) {
+            return
+        }
         hideModes()
         start = point
     }
@@ -56,7 +83,7 @@ final class SelectionView: NSView {
         guard let start else { return }
         let end = convert(event.locationInWindow, from: nil)
         selection = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y)
-            .standardized.intersection(bounds)
+            .standardized.integral.intersection(bounds)
         needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
@@ -64,32 +91,67 @@ final class SelectionView: NSView {
         mouseDragged(with: event)
         start = nil
         guard selection.width >= 2, selection.height >= 2 else { return }
-        if asks { showModes() } else { choose(scrolls: false) }
+        guard let makeMarkup else { return choose(.still) }
+        do { showModes(try makeMarkup(selection)) } catch { (window as? SelectionPanel)?.end(.failure(error)) }
     }
 
-    func choose(scrolls: Bool) {
-        (window as? SelectionPanel)?.end(.success(Selection(rect: selection, scrolls: scrolls)))
+    func choose(_ mode: Selection.Mode) {
+        // Scrolling would move the content away from the drawing.
+        if mode == .scroll, markup?.hasMarks == true { return }
+        (window as? SelectionPanel)?.end(.success(Selection(rect: selection, mode: mode)))
     }
 
-    private func showModes() {
-        // `barFrame` counts up from the bottom.
-        func flipped(_ rect: CGRect) -> CGRect {
-            CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
-        }
-        let modeBar = NSHostingView(
-            rootView: SelectionMenu(
-                cancel: { [weak self] in self?.cancelOperation(nil) },
-                choose: { [weak self] in self?.choose(scrolls: $0) }))
-        modeBar.frame = flipped(barFrame(SelectionMenu.size, around: flipped(selection), in: bounds))
-        addSubview(modeBar)
-        self.modeBar = modeBar
+    private func showModes(_ markup: any Markup) {
+        self.markup = markup
+        markup.canvas.frame = selection
+        addSubview(markup.canvas)
+        markup.changed = { [weak self] in self?.updateModes() }
+        updateModes()
         needsDisplay = true
+    }
+
+    /// Shows the bar, with the colors and sizes of the chosen tool next to it.
+    private func updateModes() {
+        guard let markup else { return }
+        let menu = SelectionMenu(
+            tools: markup.tools, scrolls: !markup.hasMarks, cancel: { [weak self] in self?.cancelOperation(nil) },
+            choose: { [weak self] in self?.choose($0) })
+        if let modeBar {
+            modeBar.rootView = menu
+        } else {
+            let bar = NSHostingView(rootView: menu)
+            bar.frame = flipped(barFrame(bar.fittingSize, around: flipped(selection), in: bounds))
+            addSubview(bar)
+            modeBar = bar
+        }
+        styleBar?.removeFromSuperview()
+        styleBar = nil
+        if let styles = markup.styles, let modeBar {
+            let bar = NSHostingView(rootView: CaptureBar { styles })
+            let size = bar.fittingSize
+            // Away from the area, unless there is no room.
+            let below = modeBar.frame.maxY + 6
+            let above = modeBar.frame.minY - 6 - size.height
+            let room = below + size.height <= bounds.height
+            bar.frame = CGRect(
+                origin: CGPoint(x: modeBar.frame.minX, y: modeBar.frame.minY > selection.minY && room || above < 0 ? below : above),
+                size: size)
+            addSubview(bar)
+            styleBar = bar
+        }
         window?.invalidateCursorRects(for: self)
     }
 
+    /// Between this view and `barFrame`, which counts up from the bottom.
+    private func flipped(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
+    }
+
     private func hideModes() {
-        modeBar?.removeFromSuperview()
+        for view in [markup?.canvas, modeBar, styleBar] { view?.removeFromSuperview() }
+        markup = nil
         modeBar = nil
+        styleBar = nil
         window?.invalidateCursorRects(for: self)
     }
 
@@ -133,17 +195,23 @@ final class SelectionView: NSView {
 }
 
 private struct SelectionMenu: View {
-    static let size = CGSize(width: 236, height: 32)
+    let tools: AnyView
+    let scrolls: Bool
     let cancel: () -> Void
-    let choose: (_ scrolls: Bool) -> Void
+    let choose: (Selection.Mode) -> Void
 
     var body: some View {
-        CaptureBar(size: Self.size) {
+        CaptureBar {
+            tools
+            Divider().frame(height: 18)
             BarButton("xmark", help: "Cancel (Esc)", label: "Cancel", color: .red, action: cancel)
-            BarButton("viewfinder", title: "Screenshot", help: "Capture the area (Return)") { choose(false) }
-            BarButton("arrow.up.and.down.square", title: "Scroll", help: "Capture the area while you scroll") {
-                choose(true)
+            BarButton("arrow.up.and.down.square", help: "Capture While Scrolling", label: "Capture While Scrolling") {
+                choose(.scroll)
             }
+            .disabled(!scrolls).opacity(scrolls ? 1 : 0.35)
+            BarButton("square.and.arrow.down", help: "Save as PNG (⌘S)", label: "Save as PNG") { choose(.save) }
+            BarButton("doc.on.doc", help: "Copy Image (⌘C)", label: "Copy Image") { choose(.copy) }
+            BarButton("checkmark", help: "Done (Return)", label: "Done", color: .accentColor) { choose(.still) }
         }
     }
 }

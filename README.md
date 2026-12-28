@@ -45,7 +45,7 @@ The palette opens when you start the app. After that, press **⌥ Space** or use
 
 | Type | Result |
 |---|---|
-| `ss` | Capture an area, as it is or while you scroll |
+| `ss` | Capture an area and draw on it, or capture it while you scroll |
 | `ocr` | Copy text from the screen |
 | `left` | Move the window to the left half |
 | `12*(3+4)`, `72f to c`, `100 usd to jpy` | Calculate or convert; Return copies the result |

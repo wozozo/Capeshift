@@ -176,7 +176,7 @@ private struct ScrollBar: View {
     let end: (ScrollPanels.Outcome) -> Void
 
     var body: some View {
-        CaptureBar(size: Self.size) {
+        CaptureBar(width: Self.size.width) {
             BarButton("xmark", help: "Cancel (Esc)", label: "Cancel", color: .red) { end(.cancelled) }
             BarButton("checkmark", help: "Done (Return)", label: "Done", color: .accentColor) { end(.done) }
         }

@@ -154,12 +154,9 @@ private final class EditorPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        // Applying Command gives the Latin key even in Japanese input modes.
-        if attachedSheet == nil, modifiers.subtracting(.shift) == .command,
-            let key = event.characters(byApplyingModifiers: .command)?.lowercased(),
-            shortcut?(key, modifiers.contains(.shift)) == true
-        { return true }
+        if attachedSheet == nil, let pressed = event.commandKey, shortcut?(pressed.key, pressed.shift) == true {
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 }
@@ -185,37 +182,12 @@ private struct EditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                ForEach(Tool.allCases, id: \.self) { tool in
-                    choice(tool.help, selected: session.tool == tool, label: tool.title) {
-                        session.tool = tool
-                    } content: {
-                        Image(systemName: tool.symbol)
-                    }
-                }
+                ToolPicker(session: session, active: true) { session.tool = $0 }
                 Divider().frame(height: 20)
-                Group {
-                    ForEach(Ink.allCases, id: \.self) { ink in
-                        choice(ink.title, selected: session.ink == ink, label: ink.title) {
-                            session.ink = ink
-                        } content: {
-                            Circle().fill(Color(nsColor: ink.color)).frame(width: 14, height: 14)
-                                .overlay(Circle().strokeBorder(.primary.opacity(0.3)))
-                        }
-                    }
-                    Divider().frame(height: 20)
-                    ForEach(Weight.allCases, id: \.self) { weight in
-                        choice(weight.title, selected: session.weight == weight, label: weight.title) {
-                            session.weight = weight
-                        } content: {
-                            Circle().frame(width: 4 + weight.line, height: 4 + weight.line)
-                        }
-                    }
-                }
-                .disabled(session.tool == .mosaic || session.tool == .blackOut)
-                .opacity(session.tool == .mosaic || session.tool == .blackOut ? 0.4 : 1)
+                Group { StylePicker(session: session) }
+                    .disabled(!session.tool.hasStyle).opacity(session.tool.hasStyle ? 1 : 0.4)
                 Spacer()
-                step("Undo", "arrow.uturn.backward", enabled: session.history.canUndo) { canvas.undo() }
-                step("Redo", "arrow.uturn.forward", enabled: session.history.canRedo) { canvas.redo() }
+                HistoryButtons(session: session, canvas: canvas)
             }
             .buttonStyle(.plain).padding(.horizontal, 12).frame(height: Self.bars / 2)
             Divider()
@@ -231,77 +203,5 @@ private struct EditorView: View {
             .padding(.horizontal, 12).frame(height: Self.bars / 2)
         }
         .disabled(session.busy)
-    }
-
-    private func choice(
-        _ help: String, selected: Bool, label: String, action: @escaping () -> Void,
-        @ViewBuilder content: () -> some View
-    ) -> some View {
-        Button(action: action) {
-            content().frame(width: 28, height: 26)
-                .background(selected ? Color.accentColor.opacity(0.28) : .clear, in: .rect(cornerRadius: 6))
-                .contentShape(.rect)
-        }
-        .help(help).accessibilityLabel(label).accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func step(
-        _ title: String, _ symbol: String, enabled: Bool, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).frame(width: 28, height: 26).contentShape(.rect)
-        }
-        .disabled(!enabled).opacity(enabled ? 1 : 0.35).help(title).accessibilityLabel(title)
-    }
-}
-
-private extension Tool {
-    var title: String {
-        switch self {
-        case .pen: "Pen"
-        case .arrow: "Arrow"
-        case .rectangle: "Rectangle"
-        case .text: "Text"
-        case .mosaic: "Mosaic"
-        case .blackOut: "Black Out"
-        }
-    }
-
-    var help: String {
-        self == .mosaic ? "Mosaic. Use Black Out for sensitive information." : title
-    }
-
-    var symbol: String {
-        switch self {
-        case .pen: "pencil.tip"
-        case .arrow: "arrow.up.right"
-        case .rectangle: "rectangle"
-        case .text: "textformat"
-        case .mosaic: "checkerboard.rectangle"
-        case .blackOut: "rectangle.fill"
-        }
-    }
-}
-
-private extension Ink {
-    var title: String {
-        switch self {
-        case .red: "Red"
-        case .yellow: "Yellow"
-        case .green: "Green"
-        case .blue: "Blue"
-        case .black: "Black"
-        case .white: "White"
-        }
-    }
-}
-
-private extension Weight {
-    var title: String {
-        switch self {
-        case .small: "Small"
-        case .medium: "Medium"
-        case .large: "Large"
-        }
     }
 }

@@ -13,6 +13,7 @@ import Combine
 
     /// The space around the image.
     nonisolated static let margin: CGFloat = 16
+    private let margin: CGFloat
 
     private let session: AnnotationSession
     private var path = [CGPoint]()
@@ -26,8 +27,9 @@ import Combine
         draft != nil || textView.map { !$0.string.allSatisfy(\.isWhitespace) } ?? false
     }
 
-    init(_ session: AnnotationSession) {
+    init(_ session: AnnotationSession, margin: CGFloat = AnnotationCanvas.margin) {
         self.session = session
+        self.margin = margin
         super.init(frame: .zero)
         clipsToBounds = true
         setAccessibilityLabel("Image")
@@ -46,7 +48,7 @@ import Combine
     override func resetCursorRects() { addCursorRect(imageArea, cursor: .crosshair) }
 
     private var imageArea: CGRect {
-        let inner = bounds.insetBy(dx: Self.margin, dy: Self.margin)
+        let inner = bounds.insetBy(dx: margin, dy: margin)
         guard inner.width > 0, inner.height > 0 else { return .zero }
         return fittedRect(session.frame.pointSize, in: inner.size).offsetBy(dx: inner.minX, dy: inner.minY)
     }
