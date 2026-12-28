@@ -20,6 +20,29 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     func model(for command: AssistantCommand) -> ModelChoice { models[command.rawValue] ?? defaultModel }
 }
 
+/// The answer of a command, with what a chat needs to continue it.
+public struct AssistantAnswer: Equatable, Sendable {
+    public let text: String
+    /// The name of the command.
+    let command: String
+    /// What the command asks for, without the part of its prompt that forbids questions about the text.
+    let request: String
+    /// The text as it was sent.
+    let source: String
+    let model: ModelChoice
+
+    fileprivate func with(_ text: String) -> AssistantAnswer {
+        AssistantAnswer(text: text, command: command, request: request, source: source, model: model)
+    }
+
+    /// Puts the whitespace around the source also around the answer.
+    fileprivate func keepingWhitespace() -> AssistantAnswer {
+        with(
+            source.prefix(while: \.isWhitespace) + text
+                + String(source.reversed().prefix(while: \.isWhitespace).reversed()))
+    }
+}
+
 /// Translates and summarizes text, or runs the user’s own prompts on it, with models of OpenCode Go.
 @MainActor public final class Assistant: ObservableObject {
     /// Called with all the text so far, each time more of it arrives.
@@ -140,67 +163,101 @@ public struct AssistantPreferences: Codable, Equatable, Sendable {
     }
 
     /// Keeps the whitespace around the text, so that the translation can take its place.
-    public func translate(_ text: String, partial: Partial = { _ in }) async throws -> String {
-        let reply = try await answer(
-            text, limit: 10_000, prompt: translationPrompt(languages: Locale.preferredLanguages),
-            model: preferences.model(for: .translate), partial: partial)
-        return keepingWhitespace(of: text, around: reply)
-    }
-
-    public func summarize(_ text: String, partial: Partial = { _ in }) async throws -> String {
+    public func translate(_ text: String, partial: Partial = { _ in }) async throws -> AssistantAnswer {
         try await answer(
-            text, limit: 50_000, prompt: summaryPrompt(languages: Locale.preferredLanguages),
-            model: preferences.model(for: .summarize), partial: partial)
+            text, limit: 10_000, prompt: translationPrompt(languages: Locale.preferredLanguages), for: job(.translate),
+            partial: partial
+        ).keepingWhitespace()
     }
 
-    public func summarizePage(_ page: String, partial: Partial = { _ in }) async throws -> String {
+    public func summarize(_ text: String, partial: Partial = { _ in }) async throws -> AssistantAnswer {
+        try await answer(
+            text, limit: 50_000, prompt: summaryPrompt(languages: Locale.preferredLanguages), for: job(.summarize),
+            partial: partial)
+    }
+
+    public func summarizePage(_ page: String, partial: Partial = { _ in }) async throws -> AssistantAnswer {
         try await answerPage(
-            page, prompt: pagePrompt(languages: Locale.preferredLanguages),
-            model: preferences.model(for: .summarizePage), partial: partial)
+            page, prompt: pagePrompt(languages: Locale.preferredLanguages), for: job(.summarizePage),
+            partial: partial)
     }
 
     /// `page` is the text of the video's page, in which Raycast Companion includes the transcript.
-    public func summarizeVideo(_ page: String, partial: Partial = { _ in }) async throws -> String {
+    public func summarizeVideo(_ page: String, partial: Partial = { _ in }) async throws -> AssistantAnswer {
         guard hasTranscript(page) else {
             throw Failure.message("No transcript found. Open a YouTube video that has captions.")
         }
         return try await answerPage(
-            page, prompt: videoPrompt(languages: Locale.preferredLanguages),
-            model: preferences.model(for: .summarizeVideo), partial: partial)
+            page, prompt: videoPrompt(languages: Locale.preferredLanguages), for: job(.summarizeVideo),
+            partial: partial)
     }
 
     /// `text` is the selected text or the text of the page, as the command asks for.
-    public func run(_ command: AICommand, on text: String, partial: Partial = { _ in }) async throws -> String {
+    public func run(
+        _ command: AICommand, on text: String, partial: Partial = { _ in }
+    ) async throws -> AssistantAnswer {
         let prompt = commandPrompt(command.prompt)
-        let model = command.model ?? preferences.defaultModel
+        let job = Job(
+            command: command.name, request: command.prompt, model: command.model ?? preferences.defaultModel)
         guard command.input == .selection else {
-            return try await answerPage(text, prompt: prompt, model: model, partial: partial)
+            return try await answerPage(text, prompt: prompt, for: job, partial: partial)
         }
-        let reply = try await answer(text, limit: 50_000, prompt: prompt, model: model, partial: partial)
-        return command.output == .replace ? keepingWhitespace(of: text, around: reply) : reply
+        let reply = try await answer(text, limit: 50_000, prompt: prompt, for: job, partial: partial)
+        return command.output == .replace ? reply.keepingWhitespace() : reply
+    }
+
+    /// Answers the last question of a chat, given the turns before it.
+    func reply(
+        to asking: ChatTurn, after turns: [ChatTurn], session: UUID, partial: Partial = { _ in }
+    ) async throws -> String {
+        let messages = chatMessages(turns, asking: asking, languages: Locale.preferredLanguages)
+        // Leaving out old messages would change the answers without a word.
+        guard messages.reduce(0, { $0 + $1.content.count }) <= limit(of: asking.model) else {
+            throw Failure.message(
+                "This chat is too long for \(asking.model.name). Start a new chat or choose another model.")
+        }
+        return try await complete(messages, session: session, model: asking.model, partial: partial)
+    }
+
+    /// How many characters a chat can have. Counts each one as a token, which is more than most text needs.
+    func limit(of model: ModelChoice) -> Int { catalog?.first { $0.id == model.id }?.limit ?? 200_000 }
+
+    private func job(_ command: AssistantCommand) -> Job {
+        Job(command: command.title, request: command.request, model: preferences.model(for: command))
     }
 
     /// Uses only the start of a page that is too long, and says so.
     private func answerPage(
-        _ page: String, prompt: String, model: ModelChoice, partial: Partial
-    ) async throws -> String {
+        _ page: String, prompt: String, for job: Job, partial: Partial
+    ) async throws -> AssistantAnswer {
         let limit = 100_000
         let start = String(page.prefix(limit))
-        let reply = try await answer(start, limit: limit, prompt: prompt, model: model, partial: partial)
-        return start.count < page.count ? reply + "\n\n(First 100,000 characters only)" : reply
+        let reply = try await answer(start, limit: limit, prompt: prompt, for: job, partial: partial)
+        return start.count < page.count ? reply.with(reply.text + "\n\n(First 100,000 characters only)") : reply
     }
 
     private func answer(
-        _ text: String, limit: Int, prompt: String, model: ModelChoice, partial: Partial
-    ) async throws -> String {
+        _ text: String, limit: Int, prompt: String, for job: Job, partial: Partial
+    ) async throws -> AssistantAnswer {
         guard !text.allSatisfy(\.isWhitespace) else { throw Failure.message("Select some text first.") }
         guard text.count <= limit else {
             let limit = limit.formatted(.number.locale(Locale(identifier: "en_US")))
             throw Failure.message("Select up to \(limit) characters.")
         }
+        let reply = try await complete(
+            [.init(role: "system", content: prompt), .init(role: "user", content: text)], session: UUID(),
+            model: job.model, partial: partial)
+        return AssistantAnswer(
+            text: reply, command: job.command, request: job.request, source: text, model: job.model)
+    }
+
+    private func complete(
+        _ messages: [ModelRequest.Message], session: UUID, model: ModelChoice, partial: Partial
+    ) async throws -> String {
         guard let key = try key.read() else { throw Failure.message("Enter your OpenCode Go API key in Settings.") }
         do {
-            let (lines, status) = try await send(ModelRequest.make(text, prompt: prompt, key: key, model: model))
+            let (lines, status) = try await send(
+                ModelRequest.make(messages, session: session, key: key, model: model))
             guard status == 200 else {
                 var body = ""
                 for try await line in lines { body += line + "\n" }
@@ -227,6 +284,9 @@ private func hasTranscript(_ page: String) -> Bool {
     return page[heading.upperBound...].contains(#/\n\*\*[\d:]+\*\* · \S/#)
 }
 
-private func keepingWhitespace(of text: String, around reply: String) -> String {
-    text.prefix(while: \.isWhitespace) + reply + String(text.reversed().prefix(while: \.isWhitespace).reversed())
+/// What a command asks for, and the model it uses.
+private struct Job {
+    let command: String
+    let request: String
+    let model: ModelChoice
 }

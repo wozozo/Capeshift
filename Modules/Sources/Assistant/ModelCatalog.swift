@@ -11,6 +11,8 @@ struct ModelInfo: Equatable, Identifiable, Sendable {
     let trains: Bool?
     /// Whether the provider keeps nothing. Nil if unknown.
     let zdr: Bool?
+    /// How many tokens it accepts. Nil if unknown.
+    var limit: Int?
 
     /// Reads the list, without the models that aren’t for text and those that can’t be read.
     static func parse(_ data: Data) throws -> [ModelInfo] {
@@ -21,7 +23,7 @@ struct ModelInfo: Equatable, Identifiable, Sendable {
         return models.map {
             ModelInfo(
                 id: $0.id, name: $0.name, efforts: $0.capabilities?.reasoning?.effort ?? [], trains: $0.go?.training,
-                zdr: $0.go?.zdr)
+                zdr: $0.go?.zdr, limit: $0.limit?.input ?? $0.limit?.context)
         }
     }
 
@@ -48,11 +50,18 @@ private struct ModelList: Decodable {
             let zdr: Bool?
         }
 
+        struct Limit: Decodable {
+            let context: Int?
+            /// Some models accept less than their whole context.
+            let input: Int?
+        }
+
         let id: String
         let name: String
         let type: String
         let capabilities: Capabilities?
         let go: Terms?
+        let limit: Limit?
     }
 
     let data: [Entry]

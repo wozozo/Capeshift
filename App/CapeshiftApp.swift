@@ -560,7 +560,7 @@ struct CapeshiftApp: App {
 
     private func presentSnippets(_ context: Invocation) { snippetPanel.show(context) }
 
-    private typealias Ask = @MainActor (Assistant, String, @escaping Assistant.Partial) async throws -> String
+    private typealias Ask = @MainActor (Assistant, String, @escaping Assistant.Partial) async throws -> AssistantAnswer
 
     private func runAICommand(_ id: String, _ context: Invocation) async throws {
         let command = try aiCommands.command(id)
@@ -586,7 +586,7 @@ struct CapeshiftApp: App {
         answerPanel.show(context, title: title, loading: loading, replaces: true, automatic: automatic, markdown: markdown) {
             [assistant] partial in
             guard let assistant else { throw CancellationError() }
-            return try await ask(assistant, text, partial)
+            return try await ask(assistant, text, partial).text
         }
     }
 
@@ -600,7 +600,7 @@ struct CapeshiftApp: App {
         answerPanel.show(context, title: title, loading: loading, replaces: false, markdown: true) {
             [pages, assistant] partial in
             guard let pages, let assistant else { throw CancellationError() }
-            return try await ask(assistant, pages.readPage(in: app), partial)
+            return try await ask(assistant, pages.readPage(in: app), partial).text
         }
     }
 

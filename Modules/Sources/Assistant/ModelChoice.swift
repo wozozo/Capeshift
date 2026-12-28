@@ -24,4 +24,14 @@ public enum AssistantCommand: String, CaseIterable, Sendable {
         case .summarizeVideo: "Summarize YouTube Video"
         }
     }
+
+    /// What the user would ask for in a chat to get the same answer.
+    var request: String {
+        switch self {
+        case .translate: "Translate this text."
+        case .summarize: "Summarize this text."
+        case .summarizePage: "Summarize this web page."
+        case .summarizeVideo: "Summarize this YouTube video from its transcript."
+        }
+    }
 }
