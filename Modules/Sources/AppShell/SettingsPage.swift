@@ -1,5 +1,5 @@
 import CommandAPI
-import SwiftUI
+import Foundation
 
 public enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
@@ -147,25 +147,5 @@ public struct SettingsMatch: Identifiable, Hashable {
         setting = shortcut.info.title
         target = shortcut.id
         aliases = shortcut.info.aliases
-    }
-}
-
-struct SettingsIcon: View {
-    let page: SettingsPage
-    let size: CGFloat
-    @Environment(\.backgroundProminence) private var prominence
-
-    var body: some View {
-        // On the selected row, the symbol and its tile have to stand out from the accent color.
-        // Elsewhere the tile is a fixed gray, because `.primary` fades into the translucent sidebar.
-        let selected = prominence == .increased
-        Image(systemName: page.symbol).font(.system(size: size * 0.54, weight: .medium))
-            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary.opacity(0.75)))
-            .frame(width: size, height: size)
-            .background(
-                selected ? AnyShapeStyle(.white.opacity(0.2)) : AnyShapeStyle(Color.gray.opacity(0.27)),
-                in: .rect(cornerRadius: size * 0.24)
-            )
-            .accessibilityHidden(true)
     }
 }

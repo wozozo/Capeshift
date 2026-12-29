@@ -60,6 +60,7 @@ private final class RecognitionPanel: NSPanel {
         status.button?.image = .capeshiftMark
         let menu = NSMenu()
         menu.delegate = self
+        resumeItem.image = CommandIcon.menuImage("keyboard")
         resumeItem.target = self
         resumeItem.isHidden = true
         var groups = [String: NSMenu]()
@@ -80,7 +81,7 @@ private final class RecognitionPanel: NSPanel {
                     case "Color Picker": "eyedropper"
                     default: "macwindow"
                     }
-                    entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                    entry.image = CommandIcon.menuImage(symbol)
                     entry.submenu = submenu
                 }
                 if item.startsSection { submenu.addItem(.separator()) }
@@ -88,18 +89,20 @@ private final class RecognitionPanel: NSPanel {
             }
         }
         menu.insertItem(resumeItem, at: 0)
+        pauseItem.image = CommandIcon.menuImage("computermouse.fill")
         pauseItem.target = self
         menu.addItem(pauseItem)
         menu.addItem(.separator())
-        menu.addItem(
+        let quit = menu.addItem(
             withTitle: "Quit Capeshift", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.image = CommandIcon.menuImage("power")
         status.menu = menu
     }
 
     private func add(_ item: Descriptor, to menu: NSMenu, id: String? = nil) {
         let entry = menu.addItem(withTitle: item.title, action: #selector(choose(_:)), keyEquivalent: "")
         if !item.symbol.isEmpty {
-            entry.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
+            entry.image = CommandIcon.menuImage(item.symbol)
         }
         entry.target = self
         entry.representedObject = id ?? item.id

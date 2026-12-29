@@ -882,7 +882,7 @@ struct CapeshiftApp: App {
 
     private var menuSections: [[Descriptor]] {
         [
-            [Descriptor(summon.id, "Open Capeshift", "")],
+            [Descriptor(summon.id, "Open Capeshift", summon.symbol)],
             global.filter { command in workflows.contains { $0.0.id == command.id } },
             [browse, searchSnippets, chat, translate, summarize, summarizePage, summarizeVideo],
             global.filter { $0.group != nil },

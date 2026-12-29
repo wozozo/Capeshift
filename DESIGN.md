@@ -88,6 +88,18 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Quicklinks can't open files or scripts.
 - Apple shortcuts run through `/usr/bin/shortcuts`. The list is reloaded in the background at startup and each time the palette or Settings opens. If it can't be loaded, the previous list is used. No input is passed and no output is shown.
 
+### Adding menu and command icons
+
+[CommandIcon](Modules/Sources/AppShell/CommandIcon.swift) draws each icon in SwiftUI from an SF Symbol. No image asset or generation prompt is needed.
+
+1. Choose a symbol available on macOS 14 that remains recognizable at 18 pt. Set it on the command's `Descriptor`. For a new submenu, also choose its group symbol in [Desktop.install](Modules/Sources/AppShell/Desktop.swift). For a Settings page, set [SettingsPage.symbol](Modules/Sources/AppShell/SettingsPage.swift).
+2. Check `CommandIcon.tint` before adding a color. The same symbol shares one color across the app. For example, add a new speaker symbol beside `speaker.wave.2` for pink, or a clipboard variant beside `list.clipboard` for orange. Use red for mute or quit actions. Unlisted symbols use indigo. The multicolor gradient is reserved for the eyedropper.
+3. For a standalone AppKit item, set `entry.image = CommandIcon.menuImage(symbol)`. This renders an 18 pt image at 2× and caches it by symbol. Keep it non-template so macOS preserves the colors. SwiftUI rows use `CommandIcon(symbol:size:)` directly.
+
+Keep the styling in the shared view. A white semibold glyph fits within 68% of the tile width and 64% of its height. The tile uses continuous corners with a 25% radius, a subtle gradient and a 0.5 pt border.
+
+Check the new item beside its neighbors in the menu (18 pt) and palette (20 pt), including selected rows in light and dark mode. Settings uses 24 pt in the sidebar and 60 pt in the page header. Keep app icons and color swatches intact, and leave the status bar mark as a template.
+
 ### Keys
 
 - An app's key launches the app or brings it to the front, or hides it if it is already frontmost. Turned-off items appear in neither the palette nor the hotkeys, but keep their key assignments.
