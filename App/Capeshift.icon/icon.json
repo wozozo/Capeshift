@@ -1,0 +1,26 @@
+{
+  "fill" : {
+    "solid" : "extended-srgb:0.00000,0.55000,0.57000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "Capeshift.png",
+          "name" : "Capeshift"
+        }
+      ],
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}
