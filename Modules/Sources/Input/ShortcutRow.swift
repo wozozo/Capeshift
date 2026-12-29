@@ -175,12 +175,7 @@ private struct ShortcutRecording: ViewModifier {
                 // Without a recording, this still clears an error.
                 if keys.recording.map(shows) ?? true { keys.stopRecording() }
             }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-                keys.stopRecording()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
-                keys.stopRecording()
-            }
+            .onFocusLoss(keys.stopRecording)
     }
 
     /// The window scrolls to the row by its ID.
@@ -209,6 +204,6 @@ public struct CommandShortcuts: View {
             if let item = keys.target(id) {
                 ShortcutRow(keys: keys, item: item, error: $error)
             }
-        }.onDisappear { if let id = keys.recording, ids.contains(id) { keys.stopRecording() } }
+        }.endsRecording { if let id = keys.recording, ids.contains(id) { keys.stopRecording() } }
     }
 }

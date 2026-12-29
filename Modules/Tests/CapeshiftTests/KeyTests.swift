@@ -9,6 +9,35 @@ import XCTest
 @testable import Preferences
 
 final class KeyTests: XCTestCase {
+    @MainActor func testRecordingEndsOnce() {
+        var received = [Recorded]()
+        let recording = KeyRecording()
+        // 使えないキーの後も記録は続き、終わりは一度だけ伝わる
+        recording.begin { received.append($0) }
+        recording.receive(.tap(1))
+        XCTAssertTrue(recording.active)
+        recording.end()
+        recording.end()
+        recording.receive(.tap(2))
+        XCTAssertEqual(received, [.tap(1), .cancel])
+        XCTAssertFalse(recording.active)
+        // Escapeを受け取った側が、続けて終わらせてもよい
+        received = []
+        recording.begin {
+            received.append($0)
+            recording.end()
+        }
+        recording.receive(.cancel)
+        XCTAssertEqual(received, [.cancel])
+        // 終わりの通知の中で、次の記録を始められる
+        received = []
+        recording.begin { _ in recording.begin { received.append($0) } }
+        recording.end()
+        XCTAssertTrue(recording.active)
+        recording.receive(.tap(3))
+        XCTAssertEqual(received, [.tap(3)])
+    }
+
     func testKeyboardCleaning() {
         var filter = CleaningFilter()
         var now = 1.0
