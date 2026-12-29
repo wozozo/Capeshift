@@ -260,7 +260,10 @@ final class SyncTests: XCTestCase {
         let local = Store(directory: directory)
         try local.save("old", as: "audio")
         try local.save(42, as: "shortcuts")
-        XCTAssertThrowsError(try local.saveAudio("new", shortcuts: "wrong"))
+        XCTAssertThrowsError(try local.saveTogether(["audio", "shortcuts"]) {
+            try $0.save("new", as: "audio")
+            try $0.save("wrong", as: "shortcuts")
+        })
         XCTAssertEqual(try local.load("audio", default: ""), "old")
         try Data("{".utf8).write(to: directory.appending(path: "audio-bindings.json"))
         _ = try local.loadAudioLabels(default: AudioLabels())

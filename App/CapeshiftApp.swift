@@ -704,7 +704,17 @@ struct CapeshiftApp: App {
             issues.append(error.localizedDescription)
         }
         aiCommands = AICommandLibrary(
-            preferences, issue: issue, release: { [keys] in try keys?.release($0) }
+            preferences, issue: issue,
+            remove: { [weak self, store] id, next in
+                try self?.keys.release(id) { shortcuts in
+                    guard let shortcuts else { return try store.save(next, as: "ai-commands") }
+                    try store.saveTogether(["ai-commands", "shortcuts"]) {
+                        try $0.save(next, as: "ai-commands")
+                        try $0.save(shortcuts, as: "shortcuts")
+                    }
+                }
+                self?.sync.changed()
+            }
         ) { [weak self, store] in
             try store.save($0, as: "ai-commands")
             self?.sync.changed()
@@ -934,8 +944,11 @@ struct CapeshiftApp: App {
             case .audio:
                 AudioSettings(audio, release: { id, next in
                     try keys.release(id) { shortcuts in
-                        if let shortcuts { try store.saveAudio(next, shortcuts: shortcuts) }
-                        else { try store.save(next, as: "audio") }
+                        guard let shortcuts else { return try store.save(next, as: "audio") }
+                        try store.saveTogether(["audio", "shortcuts"]) {
+                            try $0.save(next, as: "audio")
+                            try $0.save(shortcuts, as: "shortcuts")
+                        }
                     }
                 }) {
                     self?.desktop.closeSettings(ifShowing: .audio)

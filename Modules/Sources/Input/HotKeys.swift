@@ -539,18 +539,14 @@ public struct Shortcut: Codable, Equatable {
         errorTarget = nil
     }
 
-    /// Removes the shortcut of an item that is about to be deleted. Does nothing without one.
+    /// Removes the shortcut of an item that is about to be deleted. `commit` saves the shortcuts, or gets none if
+    /// the item had no shortcut, together with the deletion.
     public func release(_ id: String, commit: (Bindings?) throws -> Void) throws {
         if recording == id { stopRecording() }
         guard hasBinding(id) else { return try commit(nil) }
         var next = bindings
         next[id] = nil
         try replaceBindings(next) { try commit(next) }
-    }
-
-    public func release(_ id: String) throws {
-        if recording == id { stopRecording() }
-        if hasBinding(id) { try change(id, nil) }
     }
 
     func remove(_ id: String) {
