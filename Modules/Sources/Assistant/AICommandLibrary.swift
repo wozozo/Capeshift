@@ -10,23 +10,27 @@ import Foundation
     public let issue: String?
     /// Called after each change made here, but not after `replace`.
     public var changed: () -> Void = {}
-    private let release: (String) throws -> Void
+    private let delete: (_ id: String, AICommandPreferences) throws -> Void
     private let save: (AICommandPreferences) throws -> Void
 
-    /// Pass `nil` when the saved commands can’t be read. `release` frees the key of a command that is about to be
-    /// deleted, given the ID of its candidate.
+    /// Pass `nil` when the saved commands can’t be read. `remove` saves the commands without a deleted one and
+    /// frees its key together, given the ID of its candidate.
     public init(
-        _ preferences: AICommandPreferences?, issue: String? = nil, release: @escaping (_ id: String) throws -> Void,
+        _ preferences: AICommandPreferences?, issue: String? = nil,
+        remove: @escaping (_ id: String, AICommandPreferences) throws -> Void,
         save: @escaping (AICommandPreferences) throws -> Void
     ) {
         self.preferences = preferences ?? AICommandPreferences()
         self.issue = preferences == nil ? issue ?? "Couldn’t read your AI commands. Saving is disabled." : issue
-        self.release = release
+        delete = remove
         self.save = save
     }
 
-    /// Whether a command is open in the editor. Replacing the commands then could undo a change when it is saved.
-    public var editing: Bool { draft != nil }
+    /// Whether the open command differs from its saved version, or from an empty one if it is new.
+    public var editing: Bool {
+        guard let draft else { return false }
+        return draft != preferences.commands.first { $0.id == draft.id } ?? AICommand(id: draft.id)
+    }
 
     public var candidates: [Candidate] { preferences.commands.map(\.candidate) }
 
@@ -53,18 +57,24 @@ import Foundation
         }
     }
 
-    /// Frees the key first. If the deletion then fails, the command stays without a key.
+    /// Deletes the command together with its key.
     func remove(_ id: UUID) throws {
-        try update { next in
-            guard let index = next.commands.firstIndex(where: { $0.id == id }) else { return }
-            try release(next.commands.remove(at: index).candidate.id)
-        }
+        if let issue { throw Failure.message(issue) }
+        var next = preferences
+        guard let index = next.commands.firstIndex(where: { $0.id == id }) else { return }
+        try delete(next.commands.remove(at: index).candidate.id, next)
+        preferences = next
+        changed()
     }
 
     /// Takes settings that `commit` saves, possibly together with others.
     public func replace(_ next: AICommandPreferences, commit: () throws -> Void) throws {
         if let issue { throw Failure.message(issue) }
         try commit()
+        // Saving an unchanged draft must not bring back the old version.
+        if !editing, let id = draft?.id, preferences.commands.contains(where: { $0.id == id }) {
+            draft = next.commands.first { $0.id == id }
+        }
         preferences = next
     }
 

@@ -58,8 +58,11 @@ public struct QuicklinkMatches {
         self.save = save
     }
 
-    /// Whether a link is open in the editor. Replacing the links then could undo a change when it is saved.
-    public var editing: Bool { draft != nil }
+    /// Whether the open link differs from its saved version, or from an empty one if it is new.
+    public var editing: Bool {
+        guard let draft else { return false }
+        return draft != preferences.links.first { $0.id == draft.id } ?? Quicklink(id: draft.id, name: "", link: "")
+    }
 
     /// In lowercase.
     public var keywords: Set<String> { Set(preferences.links.compactMap { $0.keyword?.lowercased() }) }
@@ -113,6 +116,10 @@ public struct QuicklinkMatches {
     public func replace(_ next: QuicklinkPreferences, commit: () throws -> Void) throws {
         if let issue { throw Failure.message(issue) }
         try commit()
+        // Saving an unchanged draft must not bring back the old version.
+        if !editing, let id = draft?.id, preferences.links.contains(where: { $0.id == id }) {
+            draft = next.links.first { $0.id == id }
+        }
         preferences = next
     }
 

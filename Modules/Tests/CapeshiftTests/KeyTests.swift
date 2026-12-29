@@ -301,25 +301,21 @@ final class KeyTests: XCTestCase {
         let resize = Candidate(Descriptor("shortcut.run", "Resize", "", group: "Shortcuts"), id: "shortcut:A")
         XCTAssertEqual(
             (all4 + [resize]).map(ShortcutCategory.init), [.applications, .capeshift, .window, .system, .shortcuts])
-        // Deleting an AI command frees its key first.
+        // Deleting an AI command frees its key in the same save.
         let ai = Candidate(
             Descriptor("ai.run", "Fix", "", input: .text, allowsShortcut: true, group: "AI Commands"), id: "ai:A")
         XCTAssertEqual(ShortcutCategory(ai), .ai)
         XCTAssertTrue(ShortcutCategory.commandsPage.contains(.ai))
-        var releases = 0
-        refusing = true
-        let releasing = HotKeys(
-            ["ai:A": free], available: commands + [ai],
-            save: { _ in if refusing { throw Failure.invalid }; releases += 1 }, send: { _ in })
-        XCTAssertThrowsError(try releasing.release("ai:A"))
+        var releases = [Bool]()
+        let releasing = HotKeys(["ai:A": free], available: commands + [ai], save: { _ in }, send: { _ in })
+        XCTAssertThrowsError(try releasing.release("ai:A") { _ in throw Failure.invalid })
         XCTAssertNotNil(releasing.label("ai:A"))
-        refusing = false
         releasing.record("ai:A")
-        try releasing.release("ai:A")
+        try releasing.release("ai:A") { releases.append($0 != nil) }
         XCTAssertNil(releasing.recording)
         XCTAssertFalse(releasing.hasBinding("ai:A"))
-        try releasing.release("ai:A")  // Without a key, there is nothing to save.
-        XCTAssertEqual(releases, 1)
+        try releasing.release("ai:A") { releases.append($0 != nil) }  // Without a key, there are no shortcuts to save.
+        XCTAssertEqual(releases, [true, false])
         try releasing.change("one", free)
         try releasing.change("one", nil)
         // The key stays if the commands couldn't be read.

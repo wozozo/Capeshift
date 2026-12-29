@@ -383,7 +383,7 @@ import XCTest
             events.append(event)
         }
         let library = AICommandLibrary(
-            AICommandPreferences(), release: { try record("release " + $0) }, save: { _ in try record("save") })
+            AICommandPreferences(), remove: { id, _ in try record("remove " + id) }, save: { _ in try record("save") })
         library.changed = { events.append("changed") }
         for (name, prompt, message) in [
             (" ", "x", "Enter a name."), ("x", " \n", "Enter a prompt."),
@@ -408,13 +408,14 @@ import XCTest
         events = []
         refusal = "save"
         XCTAssertThrowsError(try library.put(AICommand(name: "New", prompt: "x")))
-        refusal = "release ai:\(tidy.id)"
+        refusal = "remove ai:\(tidy.id)"
         XCTAssertThrowsError(try library.remove(tidy.id))
         XCTAssertEqual(library.preferences.commands.map(\.name), ["Clean"])
         XCTAssertEqual(events, [])
         refusal = nil
         try library.remove(tidy.id)
-        XCTAssertEqual(events, ["release ai:\(tidy.id)", "save", "changed"])
+        // キーと一緒に一度で保存する
+        XCTAssertEqual(events, ["remove ai:\(tidy.id)", "changed"])
         XCTAssertThrowsError(try library.command(tidy.id.uuidString)) {
             XCTAssertEqual($0 as? Failure, .message("This AI command no longer exists."))
         }
@@ -430,11 +431,23 @@ import XCTest
         try assistant.replace(AssistantPreferences()) { events.append("commit") }
         XCTAssertEqual(assistant.preferences, AssistantPreferences())
         XCTAssertFalse(library.editing)
-        library.draft = tidy
+        // 開いただけでは編集中とみなさず、同期が届いたら新しい内容にする
+        library.draft = AICommand()
+        XCTAssertFalse(library.editing)
+        library.draft?.prompt = "x"
         XCTAssertTrue(library.editing)
+        library.draft = tidy
+        XCTAssertFalse(library.editing)
+        synced.commands[0].prompt = "synced"
+        try library.replace(synced) {}
+        XCTAssertEqual(library.draft?.prompt, "synced")
+        library.draft?.prompt = "changed"
+        XCTAssertTrue(library.editing)
+        try library.replace(AICommandPreferences()) {}
+        XCTAssertEqual(library.draft?.prompt, "changed")
         events = []
         let closed = AICommandLibrary(
-            nil, issue: "Unreadable", release: { try record("release " + $0) }, save: { _ in try record("save") })
+            nil, issue: "Unreadable", remove: { id, _ in try record("remove " + id) }, save: { _ in try record("save") })
         XCTAssertThrowsError(try closed.put(tidy)) { XCTAssertEqual($0 as? Failure, .message("Unreadable")) }
         XCTAssertThrowsError(try closed.remove(tidy.id))
         XCTAssertThrowsError(try closed.replace(synced) { events.append("commit") })

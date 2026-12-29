@@ -42,6 +42,19 @@ final class QuicklinkTests: XCTestCase {
         ] as [(String, String?)] { XCTAssertThrowsError(try add("Bad", link, keyword), link) }
         XCTAssertThrowsError(try add(" ", "https://a.example"))
         XCTAssertEqual(saved.links.count, 3)
+        // 開いただけでは編集中とみなさず、同期が届いたら新しい内容にする
+        library.draft = Quicklink(name: "", link: "")
+        XCTAssertFalse(library.editing)
+        library.draft = saved.links[0]
+        XCTAssertFalse(library.editing)
+        var synced = saved
+        synced.links[0].name = "Synced"
+        try library.replace(synced) {}
+        XCTAssertEqual(library.draft?.name, "Synced")
+        library.draft?.name = "Changed"
+        XCTAssertTrue(library.editing)
+        try library.replace(saved) {}
+        XCTAssertEqual(library.draft?.name, "Changed")
         let unreadable = QuicklinkLibrary(nil, reserved: { [] }) { _ in XCTFail() }
         XCTAssertThrowsError(try unreadable.remove(UUID()))
 

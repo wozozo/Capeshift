@@ -102,17 +102,11 @@ extension Store {
         if history.first?.profile != profile {
             try backups.save([Backup(id: Date(), profile: profile)] + history.prefix(4), as: "settings")
         }
-        try transaction(names: localNames, commit)
+        try saveTogether(localNames, commit)
     }
 
-    public func saveAudio<A: Codable, B: Codable>(_ audio: A, shortcuts: B) throws {
-        try transaction(names: ["audio", "shortcuts"]) { writer in
-            try writer.save(audio, as: "audio")
-            try writer.save(shortcuts, as: "shortcuts")
-        }
-    }
-
-    private func transaction(names: [String], _ commit: (Store) throws -> Void) throws {
+    /// Saves the named settings together. If `commit` fails, all of them stay as they were.
+    public func saveTogether(_ names: [String], _ commit: (Store) throws -> Void) throws {
         guard !FileManager.default.fileExists(atPath: journalURL.path) else {
             throw Failure.message("Restart Capeshift to recover the interrupted settings change.")
         }
