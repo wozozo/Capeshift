@@ -2,49 +2,36 @@ import Carbon
 import CommandAPI
 import SwiftUI
 
-@MainActor public final class SnippetPanel: NSObject, NSWindowDelegate {
+@MainActor public final class SnippetPanel {
+    private let host: PanelHost
     private let actions: SnippetActions
-    private var panel: KeyPanel?
-    private var model: SnippetModel?
 
-    public init(_ actions: SnippetActions) { self.actions = actions }
+    public init(_ host: PanelHost, _ actions: SnippetActions) {
+        self.host = host
+        self.actions = actions
+    }
 
-    public func show(_ invocation: Invocation) {
-        if panel != nil { return hide() }
+    /// Opens the panel, or closes the open one.
+    public func toggle(_ invocation: Invocation) {
+        if host.isOpen(self) { return hide() }
         guard let window = KeyPanel.make(on: invocation.display) else { return }
         let model = SnippetModel(actions, invocation: invocation) { [weak self] in self?.hide() }
-        window.delegate = self
         window.openSettings = { model.finish { $0.settings() } }
         window.onKey = { [weak window] event in
             guard let window else { return false }
             return Self.handle(event, in: window, model)
         }
-        panel = window
-        self.model = model
-        window.present(SnippetView(model: model))
+        host.open(
+            self, window, content: SnippetView(model: model),
+            shortcut: { [weak window] event in
+                guard let key = Self.key(for: event) else { return false }
+                // An unfinished conversion blocks the action, but the global shortcut must not run instead.
+                if window?.editor?.hasMarkedText() != true { model.handle(key) }
+                return true
+            }, closed: { model.dismiss() })
     }
 
-    public func hide() {
-        let old = panel
-        panel = nil
-        model?.dismiss()
-        model = nil
-        old?.delegate = nil
-        old?.orderOut(nil)
-        old?.contentView = nil
-    }
-
-    public func windowDidResignKey(_ notification: Notification) { hide() }
-
-    /// Global shortcuts never reach the panel as key events, so they arrive here as a Carbon key and modifiers.
-    public func handle(key: UInt32, modifiers: UInt32) -> Bool {
-        guard let panel, let model, let event = KeyPanel.event(key: key, modifiers: modifiers),
-            let key = Self.key(for: event)
-        else { return false }
-        // An unfinished conversion blocks the action, but the global shortcut must not run instead.
-        if panel.editor?.hasMarkedText() != true { model.handle(key) }
-        return true
-    }
+    private func hide() { host.close(self) }
 
     private static func handle(_ event: NSEvent, in window: KeyPanel, _ model: SnippetModel) -> Bool {
         let key = key(for: event)

@@ -20,17 +20,21 @@ import Preferences
     var sharesChats: () -> Bool = { false }
 
     private let desktop: Desktop
+    private let panels: PanelHost
     private lazy var panel = AnswerPanel(
+        panels,
         AnswerActions(
             copy: { [weak self] in self?.copy($0) }, replace: { [weak self] in self?.paste($0, $1) },
             settings: { [weak self] in self?.configure(nil) }, chat: { [weak self] in self?.presentChat() }))
 
     /// `remove` saves the commands without a deleted one and frees its key together.
     init(
-        _ saved: SavedSettings, desktop: Desktop, changed: @escaping (SyncProfile.Section) -> Void,
+        _ saved: SavedSettings, desktop: Desktop, panels: PanelHost,
+        changed: @escaping (SyncProfile.Section) -> Void,
         remove: @escaping (_ id: String, AICommandPreferences) throws -> Void
     ) {
         self.desktop = desktop
+        self.panels = panels
         let store = saved.store
         let preferences = saved.loadOptional("assistant", default: AssistantPreferences())
         assistant = Assistant(preferences.value, issue: preferences.issue) {
@@ -77,10 +81,6 @@ import Preferences
             },
         ]
     }
-
-    func handle(key: UInt32, modifiers: UInt32) -> Bool { panel.handle(key: key, modifiers: modifiers) }
-
-    func hidePanel() { panel.hide() }
 
     private func presentChat() {
         Task { [assistant] in await assistant.refreshModels() }

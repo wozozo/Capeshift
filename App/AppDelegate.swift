@@ -38,8 +38,9 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
     private let overlay = OverlayController()
     private let windows = WindowLayout()
     private let system = SystemCommands()
-    private let confirmation = ConfirmationPanel()
-    private lazy var processPanel = ProcessPanel<ProcessSnapshot> { [weak self] in self?.configure() }
+    private let panels = PanelHost()
+    private lazy var confirmation = ConfirmationPanel(panels)
+    private lazy var processPanel = ProcessPanel<ProcessSnapshot>(panels) { [weak self] in self?.configure() }
 
     // Set while the app starts, in this order.
     private var keys: HotKeys!
@@ -71,7 +72,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             if profile.sections.contains(.assistant) { keys.updateTargets(shortcutTargets) }
             palette.refresh(warning: shortcutWarning)
         })
-    private lazy var palette = Palette { [unowned self] in candidates($0, $1) }
+    private lazy var palette = Palette(panels) { [unowned self] in candidates($0, $1) }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         let sender = NSAppleEventManager.shared().currentAppleEvent?
@@ -119,7 +120,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         startBrowsers()
         connectMenu()
         connectPalette()
-        if !openedByLink && !openedAtLogin { present(Desktop.context()) }
+        if !openedByLink && !openedAtLogin { togglePalette(Desktop.context()) }
         Task {
             await launcher.refresh()
             keys.updateTargets(shortcutTargets)
@@ -139,7 +140,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         launcher.disabled = keys.disabled
         let changed: (SyncProfile.Section) -> Void = { [weak self] in self?.sync.changed($0) }
         keyboard = KeyboardFeature(
-            saved, monitor: monitor, keys: keys, launcher: launcher, desktop: desktop,
+            saved, monitor: monitor, keys: keys, launcher: launcher, desktop: desktop, panels: panels,
             send: { [weak self] in self?.trigger($0) }, changed: changed)
         keyboard.busy = { [weak self] in self?.clipboard.pasting == true }
         mouse = MouseFeature(saved)
@@ -153,9 +154,9 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             changed(.quicklinks)
         }
         clipboard = ClipboardFeature(
-            saved, monitor: monitor, launcher: launcher, desktop: desktop, changed: changed)
+            saved, monitor: monitor, launcher: launcher, desktop: desktop, panels: panels, changed: changed)
         clipboard.configure = { [weak self] in self?.configure(page: $0) }
-        ai = AIFeature(saved, desktop: desktop, changed: changed) { [saved, keys] id, next in
+        ai = AIFeature(saved, desktop: desktop, panels: panels, changed: changed) { [saved, keys] id, next in
             try saved.save(next, as: "ai-commands", releasing: id, from: keys)
             changed(.assistant)
             changed(.shortcuts)
@@ -179,12 +180,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
                 if changed { self?.sync.changed(.colorPicker) }
             }
         ) { [weak self] in self?.trigger($0) }
-        keys.intercept = { [weak self] shortcut in
-            guard let self else { return false }
-            return clipboard.handle(key: shortcut.key, modifiers: shortcut.modifiers)
-                || processPanel.handle(key: shortcut.key, modifiers: shortcut.modifiers)
-                || ai.handle(key: shortcut.key, modifiers: shortcut.modifiers)
-        }
+        keys.intercept = { [panels] in panels.handle(key: $0.key, modifiers: $0.modifiers) }
         keys.reservedBy = { [weak self] in self?.sync.reservedBy(.init(key: $0.key, modifiers: $0.modifiers)) }
         return keys
     }
@@ -214,7 +210,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             },
         ]
         var actions = [
-            Action(Commands.openPalette, by: self) { app, context in app.present(context) },
+            Action(Commands.openPalette, by: self) { app, context in app.togglePalette(context) },
             Action(Commands.settings, by: self) { app, _ in app.configure() },
         ]
         actions += clipboard.actions + ai.actions
@@ -258,7 +254,12 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         }
         overlay.actions = runtime.catalog.filter { $0.input == .image }
         overlay.invoke = { [weak self] in self?.execute($0, $1) }
-        overlay.showMore = { [weak self] value, context in self?.present(context, value: value) }
+        overlay.showMore = { [weak self] value, context in
+            guard let self else { return }
+            let preferences = launcher.preferences
+            palette.show(
+                value, context, webEnabled: preferences.webEnabled, startInEnglish: preferences.startInEnglish)
+        }
     }
 
     private func startMouse() {
@@ -320,9 +321,9 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         audio.changed = { [weak self] in self?.updateTargets() }
         audio.choose = { [weak self] title, context, candidates, empty in
             guard let self else { return }
-            palette.show(
-                .none, context, warning: shortcutWarning, startInEnglish: launcher.preferences.startInEnglish,
-                scope: title, choices: candidates, emptyMessage: empty)
+            palette.choose(
+                title, context, warning: shortcutWarning, startInEnglish: launcher.preferences.startInEnglish,
+                choices: candidates, emptyMessage: empty)
         }
         audio.start()
     }
@@ -436,12 +437,12 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         return matches.filter { $0.icon == nil && $0.id != Commands.settings.id } + matches.filter { $0.icon != nil }
     }
 
-    private func present(_ context: Invocation, value: Value = .none) {
-        if value.kind == .none { refreshAppleShortcuts() }
+    private func togglePalette(_ context: Invocation) {
+        refreshAppleShortcuts()
         let preferences = launcher.preferences
-        palette.show(
-            value, context, warning: value.kind == .none ? shortcutWarning : nil,
-            webEnabled: preferences.webEnabled, startInEnglish: preferences.startInEnglish)
+        palette.toggle(
+            context, warning: shortcutWarning, webEnabled: preferences.webEnabled,
+            startInEnglish: preferences.startInEnglish)
     }
 
     /// Opens the settings. `requested` is the ID of an item whose shortcut to change, and `row` one to scroll to.
@@ -481,10 +482,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             return
         }
         let context = Desktop.context()
-        if id != Commands.openPalette.id { palette.hide() }
-        processPanel.hide()
-        clipboard.hidePanels(for: id)
-        ai.hidePanel()
+        panels.close(unless: id == Commands.openPalette.id ? palette : clipboard.toggledPanel(id))
         let target = item.value.kind == .app ? Candidate(toggleApp.info, value: item.value) : item
         execute(target, context)
     }

@@ -2,50 +2,38 @@ import Carbon
 import CommandAPI
 import SwiftUI
 
-@MainActor public final class ProcessPanel<Item: ProcessItem>: NSObject, NSWindowDelegate {
-    private var panel: KeyPanel?
-    private var model: ProcessModel<Item>?
+@MainActor public final class ProcessPanel<Item: ProcessItem> {
+    private let host: PanelHost
     private let settings: () -> Void
 
-    public init(settings: @escaping () -> Void) { self.settings = settings }
+    public init(_ host: PanelHost, settings: @escaping () -> Void) {
+        self.host = host
+        self.settings = settings
+    }
 
     public func show(_ invocation: Invocation, ports: Bool, port: Int? = nil, notice: @escaping (String) -> Void) {
-        hide()
         guard let window = KeyPanel.make(on: invocation.display) else { return }
         let model = ProcessModel<Item>(ports: ports, port: port, close: { [weak self] in self?.hide() }, notice: notice)
-        window.delegate = self
         window.openSettings = { [weak self] in
             self?.hide()
             self?.settings()
         }
-        window.onKey = { [weak self] event in self?.handle(event) ?? false }
-        panel = window
-        self.model = model
-        window.present(ProcessView(model: model))
+        let handle = { [weak window] (event: NSEvent) in
+            guard let window else { return false }
+            return Self.handle(event, in: window, model)
+        }
+        window.onKey = handle
+        host.open(
+            self, window, content: ProcessView(model: model), shortcut: handle, closed: { model.dismiss() })
         model.reload(autoOpen: true)
     }
 
-    public func hide() {
-        model?.dismiss()
-        model = nil
-        panel?.delegate = nil
-        panel?.orderOut(nil)
-        panel?.contentView = nil
-        panel = nil
-    }
+    private func hide() { host.close(self) }
 
-    public func windowDidResignKey(_ notification: Notification) { hide() }
-
-    public func handle(key: UInt32, modifiers: UInt32) -> Bool {
-        guard panel != nil, let event = KeyPanel.event(key: key, modifiers: modifiers) else { return false }
-        return handle(event)
-    }
-
-    private func handle(_ event: NSEvent) -> Bool {
-        guard let model else { return false }
+    private static func handle(_ event: NSEvent, in window: KeyPanel, _ model: ProcessModel<Item>) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = Int(event.keyCode)
-        let marked = panel?.editor?.hasMarkedText() == true
+        let marked = window.editor?.hasMarkedText() == true
         if flags == .command && key == kVK_ANSI_R && model.target == nil {
             if !marked && !model.busy && !event.isARepeat { model.message = ""; model.reload() }
             return true
@@ -63,7 +51,7 @@ import SwiftUI
             if !event.isARepeat || model.target == nil { model.move(key == kVK_UpArrow ? -1 : 1) }
         case kVK_Tab where !model.showingPorts && model.target == nil:
             if !event.isARepeat { model.memory.toggle() }
-        case kVK_Space where panel?.editor == nil && model.target == nil:
+        case kVK_Space where window.editor == nil && model.target == nil:
             if !event.isARepeat { model.showDetails() }
         default: return false
         }

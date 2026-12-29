@@ -3,15 +3,17 @@ import CommandAPI
 import SwiftUI
 
 /// Shows text that takes a while to arrive, such as a translation.
-@MainActor public final class AnswerPanel: NSObject, NSWindowDelegate {
+@MainActor public final class AnswerPanel {
     /// Returns the answer. Meanwhile it may show the start of it.
     public typealias Load = (_ partial: @escaping @MainActor (String) -> Void) async throws -> PanelAnswer
 
+    private let host: PanelHost
     private let actions: AnswerActions
-    private var panel: KeyPanel?
-    private var model: AnswerModel?
 
-    public init(_ actions: AnswerActions) { self.actions = actions }
+    public init(_ host: PanelHost, _ actions: AnswerActions) {
+        self.host = host
+        self.actions = actions
+    }
 
     /// `loading` is shown until the first part of the answer arrives. Closing the panel cancels it. `replaces` offers to put the answer in
     /// place of the selected text, and `automatic` does so without asking once it is complete. `markdown` applies the Markdown in the answer, in a higher panel.
@@ -19,12 +21,13 @@ import SwiftUI
         _ invocation: Invocation, title: String, loading: String, replaces: Bool, automatic: Bool = false,
         markdown: Bool, load: @escaping Load
     ) {
-        hide()
         guard let window = KeyPanel.make(on: invocation.display, height: markdown ? KeyPanel.height : 300) else { return }
         let model = AnswerModel(
             actions, invocation: invocation, replaces: replaces, automatic: automatic, markdown: markdown, load: load
-        ) { [weak self] in self?.hide() }
-        window.delegate = self
+        ) { [weak self] in
+            guard let self else { return }
+            host.close(self)
+        }
         window.openSettings = { model.finish { $0.settings() } }
         window.onKey = { event in
             guard let key = Self.key(for: event) else { return false }
@@ -32,30 +35,14 @@ import SwiftUI
             if !event.isARepeat { model.handle(key) }
             return true
         }
-        panel = window
-        self.model = model
-        window.present(AnswerView(model: model, title: title, loading: loading))
+        host.open(
+            self, window, content: AnswerView(model: model, title: title, loading: loading),
+            shortcut: { event in
+                guard let key = Self.key(for: event) else { return false }
+                model.handle(key)
+                return true
+            }, closed: { model.dismiss() })
         Task { await model.start() }
-    }
-
-    public func hide() {
-        let old = panel
-        panel = nil
-        model?.dismiss()
-        model = nil
-        old?.delegate = nil
-        old?.orderOut(nil)
-        old?.contentView = nil
-    }
-
-    public func windowDidResignKey(_ notification: Notification) { hide() }
-
-    /// Global shortcuts never reach the panel as key events, so they arrive here as a Carbon key and modifiers.
-    public func handle(key: UInt32, modifiers: UInt32) -> Bool {
-        guard let model, let event = KeyPanel.event(key: key, modifiers: modifiers), let key = Self.key(for: event)
-        else { return false }
-        model.handle(key)
-        return true
     }
 
     static func key(for event: NSEvent) -> AnswerModel.Key? {

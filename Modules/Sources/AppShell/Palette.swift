@@ -3,8 +3,8 @@ import CommandAPI
 import Controls
 import SwiftUI
 
-@MainActor public final class Palette: NSObject, NSWindowDelegate {
-    private var panel: KeyPanel?
+@MainActor public final class Palette {
+    private let host: PanelHost
     private let updates = PassthroughSubject<String?, Never>()
 
     public func refresh(warning: String?) { updates.send(warning) }
@@ -18,22 +18,38 @@ import SwiftUI
     public var configure: (String?) -> Void = { _ in }
     /// Opens the shortcuts that the warning is about.
     public var resolve: () -> Void = {}
-    public init(search: @escaping (String, Value) -> [Candidate]) {
+    public init(_ host: PanelHost, search: @escaping (String, Value) -> [Candidate]) {
+        self.host = host
         self.search = search
     }
 
-    public func show(
-        _ value: Value, _ invocation: Invocation, warning: String? = nil,
-        webEnabled: Bool = true, startInEnglish: Bool = false,
+    /// Opens the palette for all commands, or closes the open one.
+    public func toggle(_ invocation: Invocation, warning: String?, webEnabled: Bool, startInEnglish: Bool) {
+        if host.isOpen(self) { return hide() }
+        open(.none, invocation, warning: warning, webEnabled: webEnabled, startInEnglish: startInEnglish)
+    }
+
+    /// Shows the commands for the value.
+    public func show(_ value: Value, _ invocation: Invocation, webEnabled: Bool, startInEnglish: Bool) {
+        open(value, invocation, warning: nil, webEnabled: webEnabled, startInEnglish: startInEnglish)
+    }
+
+    /// Shows only the choices for the query. `scope` names them in the search field.
+    public func choose(
+        _ scope: String, _ invocation: Invocation, warning: String?, startInEnglish: Bool,
+        choices: @escaping (String) -> [Candidate], emptyMessage: @escaping () -> String?
+    ) {
+        open(
+            .none, invocation, warning: warning, webEnabled: true, startInEnglish: startInEnglish, scope: scope,
+            choices: choices, emptyMessage: emptyMessage)
+    }
+
+    private func open(
+        _ value: Value, _ invocation: Invocation, warning: String?, webEnabled: Bool, startInEnglish: Bool,
         scope: String? = nil, choices: ((String) -> [Candidate])? = nil,
         emptyMessage: @escaping () -> String? = { nil }
     ) {
-        if panel != nil {
-            hide()
-            if value.kind == .none && choices == nil { return }
-        }
         guard let window = KeyPanel.make(on: invocation.display) else { return }
-        window.delegate = self
         window.openSettings = { [weak self] in
             self?.hide()
             self?.configure(nil)
@@ -54,28 +70,18 @@ import SwiftUI
                 self?.hide()
                 self?.resolve()
             })
-        panel = window
-        window.present(content)
+        host.open(self, window, content: content)
         applyPanelShadow(to: window, cornerRadius: 28)
         if startInEnglish { window.selectEnglish() }
     }
 
-    public func hide() {
-        let old = panel
-        panel = nil
-        old?.delegate = nil
-        old?.restoreInputSource()
-        old?.orderOut(nil)
-        old?.contentView = nil
-    }
+    public func hide() { host.close(self) }
 
     /// The row to select after the results change. The first row stays selected, so a new answer above it is used.
     static func selection(_ index: Int, on id: String?, in items: [Candidate], scoped: Bool = false) -> Int {
         if scoped { return items.firstIndex { $0.id == id } ?? -1 }
         return index == 0 ? 0 : items.firstIndex { $0.id == id } ?? 0
     }
-
-    public func windowDidResignKey(_ notification: Notification) { hide() }
 }
 
 private struct PaletteView: View {

@@ -17,17 +17,18 @@ import Preferences
     private let keys: HotKeys
     private let launcher: Launcher
     private let desktop: Desktop
-    private let panel = CleaningPanel()
+    private let panel: CleaningPanel
 
     init(
         _ saved: SavedSettings, monitor: KeyMonitor, keys: HotKeys, launcher: Launcher, desktop: Desktop,
-        send: @escaping (String) -> Void, changed: @escaping (SyncProfile.Section) -> Void
+        panels: PanelHost, send: @escaping (String) -> Void, changed: @escaping (SyncProfile.Section) -> Void
     ) {
         self.saved = saved
         self.monitor = monitor
         self.keys = keys
         self.launcher = launcher
         self.desktop = desktop
+        panel = CleaningPanel(panels)
         let store = saved.store
         cleaningDuration = saved.load("keyboard-cleaning", default: .ask)
         layer = Layer(
