@@ -5,12 +5,19 @@ import SwiftUI
 @MainActor public final class ProcessPanel<Item: ProcessItem>: NSObject, NSWindowDelegate {
     private var panel: KeyPanel?
     private var model: ProcessModel<Item>?
+    private let settings: () -> Void
+
+    public init(settings: @escaping () -> Void) { self.settings = settings }
 
     public func show(_ invocation: Invocation, ports: Bool, port: Int? = nil, notice: @escaping (String) -> Void) {
         hide()
         guard let window = KeyPanel.make(on: invocation.display) else { return }
         let model = ProcessModel<Item>(ports: ports, port: port, close: { [weak self] in self?.hide() }, notice: notice)
         window.delegate = self
+        window.openSettings = { [weak self] in
+            self?.hide()
+            self?.settings()
+        }
         window.onKey = { [weak self] event in self?.handle(event) ?? false }
         panel = window
         self.model = model

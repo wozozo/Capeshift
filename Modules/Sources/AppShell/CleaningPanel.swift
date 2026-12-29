@@ -90,7 +90,7 @@ import SwiftUI
 private struct DurationPicker: View {
     @ObservedObject var model: CleaningPanel
     let options: [String]
-    @State private var opened = Date.now
+    @State private var clicks = DoubleClickGuard()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -101,7 +101,7 @@ private struct DurationPicker: View {
             }.padding(10)
             ForEach(options.indices, id: \.self) { index in
                 Button {
-                    if Date.now.timeIntervalSince(opened) > NSEvent.doubleClickInterval { model.finish(index) }
+                    if clicks.accepts() { model.finish(index) }
                 } label: {
                     PaletteRow(title: options[index], symbol: "timer", active: model.selection == index)
                 }.buttonStyle(.plain)

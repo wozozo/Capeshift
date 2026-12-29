@@ -73,7 +73,7 @@ struct CapeshiftApp: App {
     private let system = SystemCommands()
     private let sampler = ColorSampler()
     private let audio = AudioDevices()
-    private let processPanel = ProcessPanel<ProcessSnapshot>()
+    private lazy var processPanel = ProcessPanel<ProcessSnapshot> { [weak self] in self?.configure() }
     private let confirmation = ConfirmationPanel()
     private var history: ClipboardHistory!
     private var watcher: ClipboardWatcher!

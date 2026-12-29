@@ -124,6 +124,15 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(sent, ["one"])
     }
 
+    @MainActor func testConfirmationIgnoresDoubleClick() {
+        // 前の画面でのダブルクリックの2回目を、確認への回答にしない
+        let opened = Date(timeIntervalSince1970: 100), interval = NSEvent.doubleClickInterval
+        let clicks = DoubleClickGuard(opened: opened)
+        XCTAssertFalse(clicks.accepts(at: opened))
+        XCTAssertFalse(clicks.accepts(at: opened + interval))
+        XCTAssertTrue(clicks.accepts(at: opened + interval + 0.01))
+    }
+
     @MainActor func testPanelPosition() throws {
         // A quarter of the free height is above the panel, whatever the size of the display.
         let laptop = CGRect(x: 0, y: 49, width: 1470, height: 874)
