@@ -501,7 +501,8 @@ public struct AudioLabels: Codable {
         for direction in AudioDirection.allCases {
             let title = "Switch Audio " + direction.label
             let picker = Descriptor("audio.choose" + direction.label, title, direction.symbol,
-                aliases: direction == .input ? ["microphone", "mic"] : ["speakers", "headphones"], group: "Audio")
+                aliases: direction == .input ? ["microphone", "mic"] : ["speakers", "headphones"],
+                group: "Audio", startsSection: direction == .output)
             result.append(Action(picker) { [self] _, context in
                 await choose(direction, context)
                 return .none
