@@ -17,6 +17,7 @@ let modules: [(String, [Target.Dependency])] = [
     ("WindowLayout", ["CommandAPI"]),
     ("History", ["CommandAPI"]),
     ("SystemCommands", ["CommandAPI"]),
+    ("Audio", ["CommandAPI"]),
     ("Snippets", ["CommandAPI"]),
     ("RaycastImport", ["CommandAPI"]),
     ("Meetings", ["CommandAPI"]),

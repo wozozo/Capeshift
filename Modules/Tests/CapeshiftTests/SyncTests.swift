@@ -3,6 +3,7 @@ import CommandAPI
 import XCTest
 
 @testable import Assistant
+@testable import Audio
 @testable import Browsers
 @testable import Clipboard
 @testable import Input

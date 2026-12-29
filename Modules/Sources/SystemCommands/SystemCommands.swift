@@ -4,13 +4,14 @@ import CommandAPI
 import IOKit.hidsystem
 
 @MainActor public final class SystemCommands {
-    /// Shows a short result, such as the new volume.
-    public var notice: (String) -> Void = { _ in }
-
     public init() {}
 
-    public var actions: [Action] {
-        SystemCommand.allCases.map { command in
+    public var actions: [Action] { actions(SystemCommand.allCases.filter { !SystemCommand.playback.contains($0) }) }
+    /// Play, next and previous. They belong with the other audio commands.
+    public var playbackActions: [Action] { actions(SystemCommand.playback) }
+
+    private func actions(_ commands: [SystemCommand]) -> [Action] {
+        commands.map { command in
             Action(command.info) { [self] _, context in
                 try await run(command, front: context.frontPID)
                 return .none
@@ -37,14 +38,6 @@ import IOKit.hidsystem
         case .shutDown:
             try await script("tell application \"System Events\" to shut down with state saving preference")
         case .logOut: try await script("tell application \"System Events\" to log out")
-        case .mute: try toggleMute()
-        case .volumeUp: try stepVolume(1)
-        case .volumeDown: try stepVolume(-1)
-        case .volume0: try setVolume(0)
-        case .volume25: try setVolume(0.25)
-        case .volume50: try setVolume(0.5)
-        case .volume75: try setVolume(0.75)
-        case .volume100: try setVolume(1)
         case .playPause: try pressMediaKey(NX_KEYTYPE_PLAY)
         case .nextTrack: try pressMediaKey(NX_KEYTYPE_NEXT)
         case .previousTrack: try pressMediaKey(NX_KEYTYPE_PREVIOUS)
@@ -121,29 +114,6 @@ import IOKit.hidsystem
             }.map { FileManager.default.displayName(atPath: $0.path) }
         }.value
         if !failed.isEmpty { throw Failure.message("Couldn’t eject \(failed.joined(separator: ", ")).") }
-    }
-
-    // MARK: Sound
-
-    private func toggleMute() throws {
-        let output = try AudioControl()
-        let muted = try !output.muted()
-        try output.setMuted(muted)
-        notice(muted ? "Muted" : "Unmuted")
-    }
-
-    private func stepVolume(_ steps: Int) throws {
-        try setVolume(steppedVolume(AudioControl().volume(), by: steps), unmute: steps > 0)
-    }
-
-    private func setVolume(_ value: Float) throws { try setVolume(value, unmute: value > 0) }
-
-    private func setVolume(_ value: Float, unmute: Bool) throws {
-        let output = try AudioControl()
-        try output.setVolume(value)
-        // Some devices have a volume but no mute control.
-        if unmute, (try? output.muted()) == true { try output.setMuted(false) }
-        notice("Volume \(Int((value * 100).rounded()))%")
     }
 
     // MARK: Keys
