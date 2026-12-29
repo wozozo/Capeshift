@@ -1,5 +1,6 @@
 import AppKit
 import CommandAPI
+import Controls
 import ImageAccess
 import ScreenCaptureKit
 
@@ -116,9 +117,7 @@ import ScreenCaptureKit
             picker = nil
         }
         try await Task.sleep(for: .milliseconds(110))
-        guard let screen = NSScreen.screens.first(where: {
-            ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == id
-        }) else { throw Failure.message("The selected display is no longer available.") }
+        guard let screen = NSScreen.display(id) else { throw Failure.message("The selected display is no longer available.") }
         // Made before the list is read, since an app without any window isn't in it.
         let panel = SelectionPanel(
             contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],

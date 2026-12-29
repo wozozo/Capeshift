@@ -1,4 +1,5 @@
 import Carbon
+import Controls
 import SwiftUI
 
 enum PromptResult: Equatable { case open(Destination), copy, cancel }
@@ -131,10 +132,6 @@ private final class PromptPanel: NSPanel {
         press(event)
         return true
     }
-}
-
-private final class ClickableView: NSHostingView<PromptView> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 @MainActor private final class PromptState: ObservableObject {

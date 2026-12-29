@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import CommandAPI
+import Controls
 import SwiftUI
 
 struct TimeoutWindow {
@@ -756,11 +757,7 @@ struct KeyMonitorError: View {
                 Button("Open System Settings") {
                     // The prompt also adds Capeshift to the list in System Settings.
                     _ = KeyMonitor.isTrusted(prompt: true)
-                    if let url = URL(
-                        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-                    {
-                        NSWorkspace.shared.open(url)
-                    }
+                    SystemSettingsPane.accessibility.open()
                 }
             }
         } label: {

@@ -1,24 +1,18 @@
+import Controls
 import SwiftUI
 
-public struct HistorySettings<Notice: View, Exclusions: View>: View {
+public struct HistorySettings<Notice: View>: View {
     @ObservedObject private var history: ClipboardHistory
     @State private var error: String?
     private let notice: Notice
-    private let exclusions: ([String], @escaping ([String]) -> Void, @escaping (String) -> Void) -> Exclusions
     private let deleteEntries: () -> Void
 
-    /// `notice` explains a clipboard access problem. `exclusions` lists the excluded apps, changes them,
-    /// and reports an error.
+    /// `notice` explains a clipboard access problem.
     public init(
-        _ history: ClipboardHistory, @ViewBuilder notice: () -> Notice,
-        @ViewBuilder exclusions: @escaping (
-            [String], _ change: @escaping ([String]) -> Void, _ failure: @escaping (String) -> Void
-        ) -> Exclusions,
-        deleteEntries: @escaping () -> Void
+        _ history: ClipboardHistory, @ViewBuilder notice: () -> Notice, deleteEntries: @escaping () -> Void
     ) {
         self.history = history
         self.notice = notice()
-        self.exclusions = exclusions
         self.deleteEntries = deleteEntries
     }
 
@@ -47,11 +41,11 @@ public struct HistorySettings<Notice: View, Exclusions: View>: View {
             notice
         }
 
-        exclusions(history.preferences.excluded) { ids in
+        ExcludedApps(history.preferences.excluded) { ids in
             var next = history.preferences
             next.excluded = ids
             update(next)
-        } _: { error = $0 }
+        } failure: { error = $0 }
 
         Section { Button("Delete Entries…", action: deleteEntries) }
     }

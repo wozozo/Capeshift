@@ -1,4 +1,5 @@
 import Carbon
+import Controls
 import SwiftUI
 
 @MainActor public final class CleaningPanel: NSObject, NSWindowDelegate, ObservableObject {
@@ -45,11 +46,11 @@ import SwiftUI
 
     public func show(on display: UInt32) {
         if let panel { panel.orderFrontRegardless(); return }
-        guard let area = (NSScreen.screens.first { $0.displayID == display } ?? NSScreen.main)?.visibleFrame else {
+        guard let area = (NSScreen.display(display) ?? NSScreen.main)?.visibleFrame else {
             resume()
             return
         }
-        let content = CleaningView(rootView: Countdown(model: self))
+        let content = ClickableView(rootView: Countdown(model: self))
         let size = content.fittingSize
         let window = NSPanel(
             contentRect: CGRect(x: area.midX - size.width / 2, y: area.maxY - size.height - 60,
@@ -110,10 +111,6 @@ private struct DurationPicker: View {
                 .foregroundStyle(.secondary).padding(10)
         }.padding(8).modifier(PalettePanel())
     }
-}
-
-private final class CleaningView: NSHostingView<Countdown> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private struct Countdown: View {

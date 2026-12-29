@@ -661,7 +661,6 @@ struct CapeshiftApp: App {
             issues.append(error.localizedDescription)
         }
         meetings = MeetingCalendar(preferences) { [store] in try store.save($0, as: "calendar") }
-        meetings.applyShadow = applyPanelShadow
         meetings.notice = { [weak self] in self?.desktop.notice($0, error: true) }
         meetings.asking = { [weak self] in self?.desktop.keepSettingsInFront($0) }
         meetings.openSettings = { [weak self] in self?.configure(page: .calendar) }
@@ -976,10 +975,7 @@ struct CapeshiftApp: App {
             case .search:
                 SyncedSearchSettings(sync: sync, launcher: launcher) { try self?.saveSearch($0) }
             case .calendar: MeetingSettings(meetings)
-            case .browsers:
-                BrowserSettings(browsers) {
-                    ExcludedApps($0, title: "Opened From", prompt: "Add", change: $1, failure: $2)
-                }
+            case .browsers: BrowserSettings(browsers)
             case .clipboard:
                 HistorySettings(
                     history,
@@ -987,7 +983,7 @@ struct CapeshiftApp: App {
                         ClipboardAccessNotice(
                             "macOS is blocking clipboard access. Always allow Capeshift to save your history.",
                             blocked: { clipboardAccessBlocked })
-                    }, exclusions: { ExcludedApps($0, change: $1, failure: $2) },
+                    },
                     deleteEntries: { [weak self] in
                         Task { await self?.presentHistory(Desktop.context(), deleting: true) }
                     })
@@ -1012,7 +1008,7 @@ struct CapeshiftApp: App {
                         ClipboardAccessNotice(
                             "macOS is blocking clipboard access. Your previous clipboard can’t be restored after a paste.",
                             blocked: { clipboardAccessBlocked })
-                    }, exclusions: { ExcludedApps($0, change: $1, failure: $2) })
+                    })
             case .quicklinks: QuicklinkSettings(quicklinks, openRaycastExport: { try raycast.open($0) })
             case .assistant:
                 AssistantSettings(assistant, commands: aiCommands)

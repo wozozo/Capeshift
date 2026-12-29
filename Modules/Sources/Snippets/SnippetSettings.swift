@@ -1,31 +1,25 @@
 import AppKit
 import CommandAPI
+import Controls
 import SwiftUI
 import UniformTypeIdentifiers
 
-public struct SnippetSettings<Notice: View, Exclusions: View>: View {
+public struct SnippetSettings<Notice: View>: View {
     @ObservedObject private var library: SnippetLibrary
     @State private var error: String?
     @State private var result: String?
-    @State private var deleting: Snippet?
     private let openRaycastExport: (Data) throws -> Void
     private let notice: Notice
-    private let exclusions: ([String], @escaping ([String]) -> Void, @escaping (String) -> Void) -> Exclusions
 
     /// `openRaycastExport` takes over the import of a `.rayconfig` file.
     /// `notice` explains a clipboard access problem.
-    /// `exclusions` lists the excluded apps, changes them, and reports an error.
     public init(
         _ library: SnippetLibrary, openRaycastExport: @escaping (Data) throws -> Void,
-        @ViewBuilder notice: () -> Notice,
-        @ViewBuilder exclusions: @escaping (
-            [String], _ change: @escaping ([String]) -> Void, _ failure: @escaping (String) -> Void
-        ) -> Exclusions
+        @ViewBuilder notice: () -> Notice
     ) {
         self.library = library
         self.openRaycastExport = openRaycastExport
         self.notice = notice()
-        self.exclusions = exclusions
     }
 
     public var body: some View {
@@ -42,41 +36,29 @@ public struct SnippetSettings<Notice: View, Exclusions: View>: View {
             let snippets = library.preferences.search("")
             if snippets.isEmpty { Text("No snippets yet.").foregroundStyle(.secondary) }
             ForEach(snippets) { snippet in
-                HStack(spacing: 12) {
+                EditableRow(
+                    name: snippet.name, edit: { library.edit(snippet.id) },
+                    delete: { attempt { try library.remove(snippet.id) } }
+                ) {
                     Text(snippet.name).lineLimit(1)
                     if let keyword = snippet.keyword {
                         Text(keyword).lineLimit(1).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Group {
-                        Button { library.edit(snippet.id) } label: { Image(systemName: "pencil") }
-                            .accessibilityLabel("Edit \(snippet.name)")
-                        Button { deleting = snippet } label: { Image(systemName: "trash") }
-                            .accessibilityLabel("Delete \(snippet.name)")
-                    }.buttonStyle(.plain).foregroundStyle(.secondary)
                 }
             }
-            // On one row, because an alert on the section would appear once for each row.
             HStack {
                 Button("New Snippet") { library.create() }
                 Button("Import…", action: importFile)
             }
-            .alert(
-                deleting.map { "Delete “\($0.name)”? This can’t be undone." } ?? "",
-                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                presenting: deleting
-            ) { snippet in
-                Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
-                Button("Delete", role: .destructive) { attempt { try library.remove(snippet.id) } }
-            }
             if let result { Text(result).foregroundStyle(.secondary) }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error = error ?? library.issue { Text(error).foregroundStyle(.red) }
             Text("Snippets are stored unencrypted on this Mac. Don’t save passwords in them.")
                 .font(.callout).foregroundStyle(.secondary)
             notice
         }
 
-        exclusions(library.preferences.excluded) { ids in attempt { try library.setExcluded(ids) } } _: {
+        ExcludedApps(library.preferences.excluded) { ids in attempt { try library.setExcluded(ids) } } failure: {
             result = nil
             error = $0
         }
