@@ -26,6 +26,10 @@ let modules: [(String, [Target.Dependency])] = [
     ("AppleShortcuts", ["CommandAPI"]),
     ("Assistant", ["CommandAPI"]),
     ("BrowserPages", ["CommandAPI"]),
+    (
+        "SettingsBridge",
+        ["CommandAPI", "Preferences", "Input", "Launcher", "Snippets", "Quicklinks", "Browsers", "Assistant", "SystemCommands"]
+    ),
 ]
 
 let package = Package(

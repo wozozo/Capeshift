@@ -6,7 +6,10 @@ import XCTest
 @testable import Browsers
 @testable import Clipboard
 @testable import Input
+@testable import Launcher
 @testable import Preferences
+@testable import Quicklinks
+@testable import SettingsBridge
 @testable import Snippets
 @testable import SystemCommands
 
@@ -633,5 +636,203 @@ final class SyncTests: XCTestCase {
         // Folder notifications would otherwise start checks between the steps.
         sync.automaticCheckDelay = .seconds(3600)
         sync.start()
+    }
+}
+
+/// 項目ごとの保存ファイル、共有する値、この Mac の設定のつなぎ込み。
+@MainActor final class SyncedSectionTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    /// 1台の Mac の設定。キーの対象を登録しないので、実際のショートカットは変わらない。
+    @MainActor private final class Mac {
+        let store: Store
+        let launcher = Launcher()
+        let keys: HotKeys
+        let snippets: SnippetLibrary
+        let quicklinks: QuicklinkLibrary
+        let remapper: Remapper
+        let browsers: BrowserRouter
+        let assistant: Assistant
+        let aiCommands: AICommandLibrary
+        var routes = ["command:window.left": "window.left", "command:system.mute": "system.mute"]
+        var retired = [String: SyncProfile.Key]()
+        private(set) lazy var synced = SyncedSections(
+            store, keys: keys, launcher: launcher, snippets: snippets, quicklinks: quicklinks, remapper: remapper,
+            browsers: browsers, assistant: assistant, aiCommands: aiCommands, routes: { [unowned self] in routes },
+            retired: { [unowned self] in retired })
+
+        init(_ store: Store) throws {
+            self.store = store
+            keys = HotKeys(
+                try store.load("shortcuts", default: HotKeys.defaults), available: [],
+                disabled: try store.load("disabled", default: []), save: { _ in }, send: { _ in })
+            launcher.disabled = keys.disabled
+            launcher.preferences = try store.load("search", default: launcher.preferences)
+            snippets = SnippetLibrary(try store.load("snippets", default: SnippetPreferences())) { _ in }
+            quicklinks = QuicklinkLibrary(
+                try store.load("quicklinks", default: QuicklinkPreferences()), reserved: { [] }) { _ in }
+            remapper = Remapper(try store.load("remaps", default: RemapPreferences()), monitor: KeyMonitor()) { _ in }
+            browsers = BrowserRouter(try store.load("browsers", default: BrowserPreferences())) { _ in }
+            assistant = Assistant(try store.load("assistant", default: AssistantPreferences())) { _ in }
+            aiCommands = AICommandLibrary(
+                try store.load("ai-commands", default: AICommandPreferences()), remove: { _, _ in }) { _ in }
+        }
+
+        func read() throws -> SyncProfile { try synced.read(Set(SyncProfile.Section.allCases)) }
+    }
+
+    private let command = AICommand(name: "Fix", prompt: "Fix it.")
+
+    private func shortcut(_ key: Int) throws -> Shortcut {
+        try Shortcut.synced(key: UInt32(key), modifiers: UInt32(controlKey | optionKey))
+    }
+
+    /// 全項目を既定値から変えた Mac
+    private func makeSource() throws -> Mac {
+        let store = Store(directory: root.appending(path: "A"))
+        var search = SearchPreferences(), snippets = SnippetPreferences(), quicklinks = QuicklinkPreferences()
+        var remaps = RemapPreferences(), browsers = BrowserPreferences(), assistant = AssistantPreferences()
+        var commands = AICommandPreferences()
+        search.mode = .keyword
+        search.startInEnglish = true
+        search.keywords["Google"] = "goo"
+        snippets.snippets = [Snippet(name: "A", text: "a")]
+        quicklinks.links = [Quicklink(name: "Q", link: "https://example.com")]
+        remaps.rules.removeLast()
+        browsers.rules = [
+            BrowserRule(destination: .safari, conditions: [.init(kind: .domain, pattern: "example.com")])
+        ]
+        assistant.defaultModel = ModelChoice(id: "a", name: "A", effort: nil)
+        commands.commands = [command]
+        let bindings = [
+            "window.left": try shortcut(kVK_ANSI_1), "system.mute": try shortcut(kVK_ANSI_2),
+            command.candidate.id: try shortcut(kVK_ANSI_3), "audio.output.X": try shortcut(kVK_ANSI_4),
+        ]
+        try store.save(search, as: "search")
+        try store.save(bindings, as: "shortcuts")
+        try store.save(snippets, as: "snippets")
+        try store.save(quicklinks, as: "quicklinks")
+        try store.save(remaps, as: "remaps")
+        try store.save(browsers, as: "browsers")
+        try store.save(assistant, as: "assistant")
+        try store.save(commands, as: "ai-commands")
+        try store.save(Set(["color.pick.rgb"]), as: "disabled")
+        return try Mac(store)
+    }
+
+    /// 共有しない値と、適用で消えるキーを持つ Mac
+    private func makeTarget() throws -> (mac: Mac, removed: AICommand) {
+        let store = Store(directory: root.appending(path: "B")), removed = AICommand(name: "Old", prompt: "Old.")
+        var snippets = SnippetPreferences(), remaps = RemapPreferences(), assistant = AssistantPreferences()
+        snippets.enabled = true
+        remaps.enabled = true
+        assistant.enabled = true
+        try store.save(snippets, as: "snippets")
+        try store.save(remaps, as: "remaps")
+        try store.save(assistant, as: "assistant")
+        try store.save(Set(["color.pick", "system.lock"]), as: "disabled")
+        try store.save([
+            "window.left": try shortcut(kVK_ANSI_9), "audio.output.Y": try shortcut(kVK_ANSI_8),
+            removed.candidate.id: try shortcut(kVK_ANSI_7), "/Applications/Gone.app": try shortcut(kVK_ANSI_6),
+            "/Applications/Moved.app": try shortcut(kVK_ANSI_5),
+        ], as: "shortcuts")
+        let mac = try Mac(store)
+        mac.retired = [
+            "/Applications/Gone.app": .init(key: UInt32(kVK_ANSI_6), modifiers: UInt32(controlKey | optionKey)),
+            // ここで割り当て直したキーは残す。
+            "/Applications/Moved.app": .init(key: UInt32(kVK_ANSI_0), modifiers: UInt32(controlKey | optionKey)),
+        ]
+        return (mac, removed)
+    }
+
+    func testApplyingEverySection() throws {
+        let source = try makeSource(), (mac, removed) = try makeTarget()
+        let profile = try source.read()
+        XCTAssertEqual(profile.sections, Set(SyncProfile.Section.allCases))
+        XCTAssertNoThrow(try mac.synced.validate(profile))
+        for section in SyncProfile.Section.allCases {
+            XCTAssertNotEqual(try mac.read().only([section]), profile.only([section]), "\(section)")
+        }
+
+        try mac.synced.apply(profile) { try $0(mac.store) }
+        XCTAssertEqual(try mac.read(), profile)
+        XCTAssertEqual(
+            Set(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "B").path)),
+            Set(SyncProfile.Section.allCases.flatMap(\.files).map { $0 + ".json" }))
+        // 保存したファイルと、使用中の値が一致する。
+        let restarted = try Mac(mac.store)
+        XCTAssertEqual(mac.launcher.preferences, source.launcher.preferences)
+        XCTAssertEqual(restarted.launcher.preferences, mac.launcher.preferences)
+        XCTAssertEqual(mac.launcher.disabled, ["color.pick.rgb", "system.lock"])
+        XCTAssertEqual(mac.keys.disabled, mac.launcher.disabled)
+        XCTAssertEqual(restarted.keys.disabled, mac.keys.disabled)
+        XCTAssertEqual(mac.snippets.preferences.snippets, source.snippets.preferences.snippets)
+        XCTAssertEqual(restarted.snippets.preferences, mac.snippets.preferences)
+        XCTAssertEqual(mac.quicklinks.preferences, source.quicklinks.preferences)
+        XCTAssertEqual(restarted.quicklinks.preferences, mac.quicklinks.preferences)
+        XCTAssertEqual(mac.remapper.preferences.rules, source.remapper.preferences.rules)
+        XCTAssertEqual(restarted.remapper.preferences, mac.remapper.preferences)
+        XCTAssertEqual(mac.browsers.preferences, source.browsers.preferences)
+        XCTAssertEqual(restarted.browsers.preferences, mac.browsers.preferences)
+        XCTAssertEqual(mac.assistant.preferences.defaultModel, source.assistant.preferences.defaultModel)
+        XCTAssertEqual(restarted.assistant.preferences, mac.assistant.preferences)
+        XCTAssertEqual(mac.aiCommands.preferences.commands, [command])
+        XCTAssertEqual(restarted.aiCommands.preferences, mac.aiCommands.preferences)
+        // オンかどうかは Mac ごとに決める。
+        XCTAssertTrue(mac.snippets.preferences.enabled)
+        XCTAssertTrue(mac.remapper.preferences.enabled)
+        XCTAssertTrue(mac.assistant.preferences.enabled)
+        // AI コマンドのキーは共有し、音声デバイスのキーは共有しない。
+        let key = try XCTUnwrap(AICommand.syncedKeyID(for: command.candidate.id))
+        XCTAssertEqual(
+            Set(try XCTUnwrap(profile.shortcuts).keys), ["command:window.left", "command:system.mute", key])
+        for keys in [mac.keys, restarted.keys] {
+            XCTAssertEqual(keys.savedLabel("window.left"), try shortcut(kVK_ANSI_1).label)
+            XCTAssertEqual(keys.savedLabel(command.candidate.id), try shortcut(kVK_ANSI_3).label)
+            XCTAssertEqual(keys.savedLabel("audio.output.Y"), try shortcut(kVK_ANSI_8).label)
+            XCTAssertEqual(keys.savedLabel("/Applications/Moved.app"), try shortcut(kVK_ANSI_5).label)
+            for id in [removed.candidate.id, "/Applications/Gone.app", "audio.output.X"] {
+                XCTAssertNil(keys.savedLabel(id))
+            }
+        }
+    }
+
+    func testFailedApplyChangesNothing() throws {
+        let profile = try makeSource().read(), mac = try makeTarget().mac
+        let before = try mac.read(), snippets = mac.snippets.preferences, remaps = mac.remapper.preferences
+        let assistant = mac.assistant.preferences, search = mac.launcher.preferences
+        XCTAssertThrowsError(
+            try mac.synced.apply(profile) { save in
+                try mac.store.transaction(before: before) {
+                    try save($0)
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
+            })
+        XCTAssertEqual(try mac.read(), before)
+        XCTAssertEqual(mac.launcher.preferences, search)
+        XCTAssertEqual(mac.launcher.disabled, ["color.pick", "system.lock"])
+        XCTAssertEqual(mac.keys.disabled, mac.launcher.disabled)
+        XCTAssertEqual(mac.keys.savedLabel("window.left"), try shortcut(kVK_ANSI_9).label)
+        XCTAssertNil(mac.keys.savedLabel(command.candidate.id))
+        XCTAssertEqual(mac.snippets.preferences, snippets)
+        XCTAssertTrue(mac.quicklinks.preferences.links.isEmpty)
+        XCTAssertEqual(mac.remapper.preferences, remaps)
+        XCTAssertEqual(mac.browsers.preferences, BrowserPreferences())
+        XCTAssertEqual(mac.assistant.preferences, assistant)
+        XCTAssertTrue(mac.aiCommands.preferences.commands.isEmpty)
+
+        // 1項目でも読めなければ、保存を始めない。
+        var broken = profile
+        broken.features[.quicklinks] = try SyncValue(["links": "?"])
+        XCTAssertThrowsError(try mac.synced.validate(broken))
+        XCTAssertThrowsError(try mac.synced.apply(broken) { _ in XCTFail("Saved an unreadable profile") })
+        // 選んでいない項目は変えない。
+        try mac.synced.apply(profile.only([.quicklinks])) { try $0(mac.store) }
+        XCTAssertEqual(try mac.read(), before.overlaid(by: profile.only([.quicklinks])))
+        XCTAssertFalse(mac.synced.editing)
+        mac.quicklinks.draft = Quicklink(name: "New", link: "")
+        XCTAssertTrue(mac.synced.editing)
     }
 }
