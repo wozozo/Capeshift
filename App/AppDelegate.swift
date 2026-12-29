@@ -284,7 +284,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
                 }
                 trigger(id)
             })
-        menu.pauseMouse = { [mouse] in mouse?.controller?.setEnabled(false) }
+        menu.pauseMouse = { [mouse] in mouse?.controller?.stop() }
         menu.mouseEnabled = { [mouse] in mouse?.controller?.enabled == true }
     }
 
