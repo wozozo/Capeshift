@@ -3,9 +3,17 @@ import Foundation
 
 public struct Store {
     private let directory: URL
-    private var committing = false
-    public init(directory: URL = URL.applicationSupportDirectory.appending(path: "Capeshift")) {
+    private let journaled: Set<String>
+    /// The names that the open transaction can restore, only in the store that it passes on.
+    private var restorable: Set<String>?
+
+    /// `journaled` has the settings that transactions may change, besides the ones that sync itself needs. It has to
+    /// keep the names from earlier versions, which can leave an interrupted transaction.
+    public init(
+        directory: URL = URL.applicationSupportDirectory.appending(path: "Capeshift"), journaled: Set<String> = []
+    ) {
         self.directory = directory
+        self.journaled = journaled.union(Self.firstNames)
     }
 
     private struct Header: Decodable { let version: Int }
@@ -31,10 +39,11 @@ public struct Store {
         }
     }
 
-    /// Quarantine only a malformed, rebuildable cache. Leave unknown versions and unreadable files alone.
-    public func loadAudioLabels<T: Codable>(default fallback: T) throws -> T {
-        let url = directory.appending(path: "audio-bindings.json")
-        do { return try load("audio-bindings", default: fallback) }
+    /// Loads values that can be rebuilt. A malformed file is moved aside, so that saving works again. Unknown versions
+    /// and unreadable files are left alone.
+    public func loadCache<T: Codable>(_ name: String, default fallback: T) throws -> T {
+        let url = directory.appending(path: name + ".json")
+        do { return try load(name, default: fallback) }
         catch {
             let data = try Data(contentsOf: url)
             if let header = try? JSONDecoder().decode(Header.self, from: data), header.version != 1 { throw error }
@@ -46,10 +55,21 @@ public struct Store {
     }
 
     public func save<T: Codable>(_ value: T, as name: String) throws {
-        // Hardware restoration must stay durable even while a separate sync transaction is open.
-        guard name == "mouse-recovery" || committing || !FileManager.default.fileExists(atPath: journalURL.path) else {
-            throw Failure.message("Restart Capeshift to recover the interrupted settings change.")
-        }
+        if let restorable {
+            // A failure couldn’t undo it.
+            guard restorable.contains(name) else { throw Failure.invalid }
+        } else { try checkNoTransaction() }
+        try write(value, as: name)
+    }
+
+    /// Saves settings that must stay durable even while a transaction is open or interrupted, such as what restores
+    /// hardware. They must not be part of any transaction.
+    public func saveDuringTransaction<T: Codable>(_ value: T, as name: String) throws {
+        guard !journaled.contains(name) else { throw Failure.invalid }
+        try write(value, as: name)
+    }
+
+    private func write<T: Codable>(_ value: T, as name: String) throws {
         // A fallback after a failed load must never replace unreadable or newer settings.
         _ = try load(name, default: value)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -71,14 +91,19 @@ extension Store {
     }
 
     private static let firstNames = ["search", "shortcuts", "sync-state"]
-    private var localNames: [String] { Self.firstNames + ["snippets", "quicklinks", "remaps", "browsers", "assistant", "ai-commands", "disabled"] }
     private var journalURL: URL { directory.appending(path: "sync-transaction.json") }
+
+    private func checkNoTransaction() throws {
+        guard !FileManager.default.fileExists(atPath: journalURL.path) else {
+            throw Failure.message("Restart Capeshift to recover the interrupted settings change.")
+        }
+    }
 
     public func recoverSync() throws {
         guard FileManager.default.fileExists(atPath: journalURL.path) else { return }
         let journal = try JSONDecoder().decode(Journal.self, from: Data(contentsOf: journalURL))
         let names = journal.names ?? Self.firstNames
-        guard Set(names).isSubset(of: localNames + ["audio"]) else { throw Failure.invalid }
+        guard Set(names).isSubset(of: journaled) else { throw Failure.invalid }
         for name in names {
             let url = directory.appending(path: name + ".json")
             if let data = journal.files[name] {
@@ -95,21 +120,18 @@ extension Store {
     func history() throws -> [Backup] { try backups.load("settings", default: [Backup]()) }
 
     func transaction(before profile: SyncProfile, _ commit: (Store) throws -> Void) throws {
-        guard !FileManager.default.fileExists(atPath: journalURL.path) else {
-            throw Failure.message("Restart Capeshift to recover the interrupted settings change.")
-        }
+        try checkNoTransaction()
         let history = try history()
         if history.first?.profile != profile {
             try backups.save([Backup(id: Date(), profile: profile)] + history.prefix(4), as: "settings")
         }
-        try saveTogether(localNames, commit)
+        try saveTogether(journaled.sorted(), commit)
     }
 
     /// Saves the named settings together. If `commit` fails, all of them stay as they were.
     public func saveTogether(_ names: [String], _ commit: (Store) throws -> Void) throws {
-        guard !FileManager.default.fileExists(atPath: journalURL.path) else {
-            throw Failure.message("Restart Capeshift to recover the interrupted settings change.")
-        }
+        try checkNoTransaction()
+        guard journaled.isSuperset(of: names) else { throw Failure.invalid }
         var files = [String: Data]()
         for name in names {
             do { files[name] = try Data(contentsOf: directory.appending(path: name + ".json")) }
@@ -118,7 +140,7 @@ extension Store {
         try JSONEncoder().encode(Journal(files: files, names: names)).write(to: journalURL, options: .atomic)
         do {
             var writer = self
-            writer.committing = true
+            writer.restorable = Set(names)
             try commit(writer)
             try FileManager.default.removeItem(at: journalURL)
         } catch {
