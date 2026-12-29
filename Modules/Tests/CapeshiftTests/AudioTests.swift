@@ -1,9 +1,98 @@
+import AppKit
 import CommandAPI
+import CommandRuntime
 import XCTest
 
+@testable import Audio
 @testable import SystemCommands
 
 final class AudioTests: XCTestCase {
+    @MainActor func testAudioDevices() async throws {
+        let output = AudioRoute(uid: "a/b", name: "Headset", direction: .output)
+        let input = AudioRoute(uid: "a/b", name: "Headset", direction: .input)
+        let other = AudioRoute(uid: "other", name: "Headset", direction: .output)
+        XCTAssertNotEqual(output.candidate.id, input.candidate.id)
+        XCTAssertNotEqual(output.candidate.id, other.candidate.id)
+        XCTAssertEqual(output.candidate.id, AudioRoute(uid: "a/b", name: "New", direction: .output).candidate.id)
+        XCTAssertTrue(output.candidate.allowsShortcut)
+        XCTAssertEqual(output.candidate.info.id, "audio.setOutput")
+        XCTAssertEqual(input.candidate.info.id, "audio.setInput")
+        var active = output
+        active.current = true
+        active.relatedInput = input.uid
+        let devices = AudioDevices.ordered([other, active, input])
+        let pairs = AudioDevices.related(in: devices)
+        XCTAssertEqual(pairs.map(\.output), [output.uid])
+        XCTAssertTrue(AudioDevices.related(in: [active, other]).isEmpty)
+        XCTAssertEqual(pairs.first?.id, AudioDevices.related(in: [input, active]).first?.id)
+        XCTAssertTrue(devices[0].current)
+        XCTAssertEqual(Set(devices.map { $0.name }).count, 3)
+        func makeDevices(_ labels: AudioLabels, bound: Set<String>, mouse: Set<String> = []) -> AudioDevices {
+            AudioDevices(AudioPreferences(), labels: labels, bound: bound, mouse: mouse)
+        }
+        let legacy = try JSONDecoder().decode(AudioLabels.self, from: JSONEncoder().encode([output, input]))
+        var audio = makeDevices(legacy, bound: [output.candidate.id])
+        XCTAssertEqual(audio.shortcutTargets.map(\.id), [Microphone.shortcut.id, output.candidate.id])
+        XCTAssertTrue(audio.candidates.isEmpty)
+        XCTAssertFalse(audio.contains(output.candidate))
+        let pair = try XCTUnwrap(pairs.first).candidate
+        let labels = AudioLabels(titles: [pair.id: pair.info.title])
+        audio = makeDevices(try JSONDecoder().decode(AudioLabels.self, from: JSONEncoder().encode(labels)), bound: [pair.id])
+        XCTAssertEqual(audio.shortcutTargets.last?.id, pair.id)
+        XCTAssertEqual(audio.shortcutTargets.last?.info.title, pair.info.title + " · Disconnected")
+        var failures = 0, saved: AudioLabels?
+        audio = makeDevices(labels, bound: [], mouse: [pair.id])
+        audio.saveLabels = { _ in throw Failure.invalid }
+        audio.labelError = { _ in failures += 1 }
+        audio.remember([])
+        XCTAssertEqual(audio.shortcutTargets.last?.info.title, pair.info.title + " · Disconnected")
+        XCTAssertEqual(failures, 0)
+        audio.rememberMouse([])
+        XCTAssertEqual(failures, 1)
+        XCTAssertEqual(audio.shortcutTargets.map(\.id), [Microphone.shortcut.id])
+        // 保存に失敗した名前は次の機会に保存する。同じ失敗は繰り返し知らせない。
+        audio.remember([])
+        XCTAssertEqual(failures, 1)
+        audio.saveLabels = { saved = $0 }
+        audio.remember([])
+        XCTAssertEqual(saved?.titles, [:])
+        saved = nil
+        audio.remember([])
+        XCTAssertNil(saved)
+        audio.choose = { _, _ in XCTAssertTrue(Thread.isMainThread) }
+        audio.openSettings = { XCTAssertTrue(Thread.isMainThread) }
+        let runtime = Runtime(audio.actions, workflows: [], authorize: { false })
+        for command in ["audio.chooseOutput", "audio.chooseInput", "audio.settings"] {
+            _ = try await runtime.execute(command, context: Invocation(display: 0, frontPID: nil))
+        }
+        audio.save = { _ in throw Failure.invalid }
+        XCTAssertThrowsError(try audio.update { $0.speak = true })
+        XCTAssertFalse(audio.preferences.speak)
+
+        XCTAssertEqual(steppedVolume(0.5, by: 1), 0.5625)
+        XCTAssertEqual(steppedVolume(0.52, by: -1), 0.4375)
+        XCTAssertEqual(steppedVolume(0.99, by: 1), 1)
+        XCTAssertEqual(steppedVolume(0.01, by: -1), 0)
+    }
+
+    /// 保存済みのショートカットが使う ID と、メニューに並ぶ順。
+    @MainActor func testAudioCommands() {
+        let audio = AudioDevices(AudioPreferences(), labels: AudioLabels(), bound: [], mouse: []), system = SystemCommands()
+        let commands = (system.actions + audio.outputActions + system.playbackActions + audio.actions).map(\.info)
+        XCTAssertEqual(
+            commands.filter { $0.group == "Audio" && $0.visible }.map(\.id),
+            [
+                "system.mute", "system.volumeUp", "system.volumeDown", "system.volume0", "system.volume25",
+                "system.volume50", "system.volume75", "system.volume100", "system.playPause", "system.nextTrack",
+                "system.previousTrack", "audio.chooseOutput", "audio.chooseInput", "audio.settings",
+                "audio.toggleInputMute",
+            ])
+        XCTAssertEqual(commands.filter { $0.group == "System" }.count, SystemCommand.allCases.count - 3)
+        for info in audio.outputActions.map(\.info) {
+            XCTAssertNotNil(NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil), info.id)
+        }
+    }
+
     @MainActor func testMicrophoneHold() throws {
         let mic = Microphone()
         var muted = false, down = false, current = true

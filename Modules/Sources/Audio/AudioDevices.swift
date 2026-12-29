@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import CommandAPI
 import CoreAudio
 
@@ -237,40 +236,36 @@ public struct AudioPreferences: Codable, Equatable {
     public init() {}
 }
 
-/// Older installs cached complete routes. Only a local display name is needed while offline.
-public struct AudioLabels: Codable {
-    var titles: [String: String]
-
-    public init(titles: [String: String] = [:]) { self.titles = titles }
-
-    public init(from decoder: Decoder) throws {
-        let value = try decoder.singleValueContainer()
-        if let names = try? value.decode([String: String].self) { titles = names }
-        else {
-            titles = [:]
-            for route in try value.decode([AudioRoute].self) { titles[route.id] = route.name + " · " + route.direction.label }
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var value = encoder.singleValueContainer()
-        try value.encode(titles)
-    }
-}
-
 @MainActor public final class AudioDevices: ObservableObject {
     public let microphone = Microphone()
     private let hardware = AudioHardware()
     @Published private(set) var routes = [AudioRoute]()
-    @Published private(set) var preferences = AudioPreferences()
-    public var save: (AudioPreferences) throws -> Void = { _ in }
-    public var openSettings: @MainActor () -> Void = {}
-    private var announced: [AudioDirection: String]?
-    private var feedback: Task<Void, Never>?
-    private lazy var speech = AVSpeechSynthesizer()
+    @Published private(set) var preferences: AudioPreferences
+    @Published private(set) var busy = false
+    @Published public private(set) var error: String?
+    private var labels: AudioLabelStore
+    private var refresh: Task<Void, Never>?
+    private var listeners = [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)]()
+    private lazy var announcer = AudioAnnouncer(
+        busy: { [weak self] in self?.busy ?? true },
+        preferences: { [weak self] in self?.preferences ?? AudioPreferences() },
+        notice: { [weak self] in self?.notice($0) })
 
-    public func load(_ value: AudioPreferences) {
-        preferences = value
+    public var save: (AudioPreferences) throws -> Void = { _ in }
+    public var saveLabels: (AudioLabels) throws -> Void = { _ in }
+    public var labelError: (String) -> Void = { _ in }
+    public var changed: () -> Void = {}
+    public var choose: @MainActor (AudioDirection, Invocation) -> Void = { _, _ in }
+    public var openSettings: @MainActor () -> Void = {}
+    /// Tells the user about a device change.
+    public var notice: (String) -> Void = { _ in }
+    /// Shows the new volume.
+    public var outputNotice: (String) -> Void = { _ in }
+
+    /// `bound` and `mouse` have the IDs of the items with a shortcut or on a mouse button.
+    public init(_ preferences: AudioPreferences, labels: AudioLabels, bound: Set<String>, mouse: Set<String>) {
+        self.preferences = preferences
+        self.labels = AudioLabelStore(labels, keyboard: bound, mouse: mouse)
     }
 
     func remove(_ pair: AudioLink, commit: (String, AudioPreferences) throws -> Void) throws {
@@ -278,8 +273,8 @@ public struct AudioLabels: Codable {
         next.links.removeAll { $0.id == pair.id }
         try commit(pair.candidate.id, next)
         preferences = next
-        keyboardIDs.remove(pair.candidate.id)
-        remember(keyboardIDs)
+        labels.keyboard.remove(pair.candidate.id)
+        updateLabels()
         changed()
     }
 
@@ -293,80 +288,32 @@ public struct AudioLabels: Codable {
         changed()
     }
 
-    private var confirmed = [AudioDirection: String]()
-
-    private func announceChanges() {
-        feedback?.cancel()
-        let current = routes.filter(\.current)
-        let ids = Dictionary(uniqueKeysWithValues: current.map { ($0.direction, $0.uid) })
-        guard let previous = announced else { announced = ids; return }
-        guard !busy else { return }
-        feedback = Task {
-            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-            guard !busy else { return }
-            announced = ids
-            let changes = current.filter { previous[$0.direction] != $0.uid }
-            let external = changes.filter { confirmed[$0.direction] != $0.uid }
-            confirmed.removeAll()
-            guard !changes.isEmpty else { return }
-            let message = changes.map { $0.direction.label + " · " + $0.name }.joined(separator: "   ")
-            if preferences.notifications && !external.isEmpty {
-                notice(external.map { $0.direction.label + " · " + $0.name }.joined(separator: "   "))
-            }
-            if preferences.speak {
-                speech.stopSpeaking(at: .immediate)
-                speech.speak(AVSpeechUtterance(string: message))
-            }
-        }
+    public func remember(_ bound: Set<String>) {
+        labels.keyboard = bound
+        updateLabels()
     }
-    private var saved = [String: String]()
-    public var saveLabels: (AudioLabels) throws -> Void = { _ in }
-    public var labelError: (String) -> Void = { _ in }
-    private var refresh: Task<Void, Never>?
-    @Published private(set) var busy = false
-    private var listeners = [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)]()
-    public var changed: () -> Void = {}
-    public var choose: @MainActor (AudioDirection, Invocation) -> Void = { _, _ in }
-    public var notice: (String) -> Void = { _ in }
-    @Published public private(set) var error: String?
-
-    public init() {}
-
-    private var keyboardIDs = Set<String>()
-    private var mouseIDs = Set<String>()
 
     public func rememberMouse(_ ids: Set<String>) {
-        mouseIDs = ids
-        remember(keyboardIDs)
+        labels.mouse = ids
+        updateLabels()
     }
 
-    public func restore(_ labels: AudioLabels, bound: Set<String>, mouse: Set<String> = []) {
-        mouseIDs = mouse
-        saved = labels.titles
-        remember(bound, persist: false)
-    }
-
-    public func remember(_ bound: Set<String>, persist: Bool = true) {
-        keyboardIDs = bound
-        var next = [String: String]()
-        for id in bound.union(mouseIDs) where Self.isDeviceTarget(id) {
-            next[id] = saved[id] ?? (id.hasPrefix("audio.profile.") ? "Linked Devices" : "Audio Device")
-        }
-        for route in routes where next[route.id] != nil { next[route.id] = route.name + " · " + route.direction.label }
-        for pair in links where next[pair.candidate.id] != nil { next[pair.candidate.id] = pair.title }
-        guard next != saved else { return }
-        let removed = saved.keys.contains { next[$0] == nil }
-        saved = next
-        guard persist else { return }
+    private func updateLabels() {
+        var names = [String: String]()
+        for route in routes { names[route.id] = route.name + " · " + route.direction.label }
+        for pair in links { names[pair.candidate.id] = pair.title }
+        let retrying = labels.unsaved
+        let known = labels.titles
         // Let HotKeys finish removing the registration before replacing its targets.
-        if removed { Task { @MainActor [weak self] in self?.changed() } }
-        do { try saveLabels(AudioLabels(titles: saved)) }
-        catch { labelError("Couldn’t save audio device labels. " + error.localizedDescription) }
+        if labels.update(names) { Task { @MainActor [weak self] in self?.changed() } }
+        do { try labels.save(saveLabels) } catch {
+            // Every device change tries again, but one message is enough.
+            guard !retrying || known != labels.titles else { return }
+            labelError("Couldn’t save audio device labels. " + error.localizedDescription)
+        }
     }
 
-    public static func isDeviceTarget(_ id: String) -> Bool {
-        id.hasPrefix("audio.output.") || id.hasPrefix("audio.input.") || id.hasPrefix("audio.profile.")
-    }
+    public static func isDeviceTarget(_ id: String) -> Bool { AudioLabelStore.covers(id) }
 
     var links: [AudioLink] {
         Self.related(in: routes).filter { automatic in
@@ -386,8 +333,8 @@ public struct AudioLabels: Codable {
     public var shortcutTargets: [Candidate] {
         let active = routes.map(\.candidate) + links.map(\.candidate)
         let ids = Set(active.map(\.id))
-        let unavailable = saved.keys.sorted().compactMap { id -> Candidate? in
-            guard !ids.contains(id), let title = saved[id] else { return nil }
+        let unavailable = labels.titles.keys.sorted().compactMap { id -> Candidate? in
+            guard !ids.contains(id), let title = labels.titles[id] else { return nil }
             return Candidate(Self.disconnected(title + " · Disconnected"), value: .text(id), id: id)
         }
         return [Microphone.shortcut] + active + unavailable
@@ -429,7 +376,7 @@ public struct AudioLabels: Codable {
                     return item
                 })
                 guard routes != next || error != nil else {
-                    if !busy && announced != nil { announceChanges() }
+                    if !busy && announcer.started { announcer.update(next.filter(\.current)) }
                     return
                 }
                 if Set(routes.filter(\.current).map(\.id)) != Set(next.filter(\.current).map(\.id)) {
@@ -437,14 +384,14 @@ public struct AudioLabels: Codable {
                 }
                 error = nil
                 routes = next
-                announceChanges()
+                announcer.update(next.filter(\.current))
             } catch {
                 guard !Task.isCancelled else { return }
                 microphone.interrupt("Couldn’t read the audio devices.")
                 routes = []
                 self.error = error.localizedDescription
             }
-            remember(keyboardIDs)
+            updateLabels()
             changed()
         }
     }
@@ -493,6 +440,18 @@ public struct AudioLabels: Codable {
         Descriptor("audio.disconnected", title, "exclamationmark.triangle", input: .text,
             visible: false, allowsShortcut: true, group: "Audio")
     }
+
+    /// Mute and volume of the default output.
+    public var outputActions: [Action] {
+        OutputCommand.allCases.map { command in
+            Action(command.info) { [self] _, _ in
+                try await change(command)
+                return .none
+            }
+        }
+    }
+
+    private func change(_ command: OutputCommand) throws { outputNotice(try command.run()) }
 
     public var actions: [Action] {
         var result = [Action(Self.disconnected("Disconnected device")) { _, _ in
@@ -553,7 +512,7 @@ public struct AudioLabels: Codable {
             let result = try await hardware.apply(profile, levels: preferences.levels ?? [:], names: names) { [microphone] in
                 microphone.interrupt("Switching audio devices.")
             }
-            for route in result.routes { confirmed[route.direction] = route.uid }
+            for route in result.routes { announcer.confirm(route) }
             return result.message
         }
     }

@@ -2,6 +2,7 @@ import Annotation
 import AppShell
 import AppleShortcuts
 import Assistant
+import Audio
 import BrowserPages
 import Browsers
 import Calculator
@@ -73,7 +74,7 @@ struct CapeshiftApp: App {
     private let windows = WindowLayout()
     private let system = SystemCommands()
     private let sampler = ColorSampler()
-    private let audio = AudioDevices()
+    private var audio: AudioDevices!
     private lazy var processPanel = ProcessPanel<ProcessSnapshot> { [weak self] in self?.configure() }
     private let confirmation = ConfirmationPanel()
     private var history: ClipboardHistory!
@@ -240,6 +241,39 @@ struct CapeshiftApp: App {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        var recovered = true
+        do { try store.recoverSync() } catch {
+            recovered = false
+            issues.append("Settings recovery failed: " + error.localizedDescription)
+        }
+        do { launcher.preferences = try store.load("search", default: SearchPreferences()) } catch {
+            issues.append(error.localizedDescription)
+        }
+        var bindings = HotKeys.defaults
+        do { bindings = try store.load("shortcuts", default: bindings) } catch {
+            issues.append(error.localizedDescription)
+        }
+        bindings[settings.id] = nil
+        var labels = AudioLabels()
+        do { labels = try store.loadCache("audio-bindings", default: labels) }
+        catch { issues.append(error.localizedDescription) }
+        // Restore hardware independently of a damaged profile. Never save the fallback over it.
+        let mouseProfile = Result {
+            let saved = try store.load("mouse", default: MousePreferences())
+            guard saved.valid else { throw Failure.message("Invalid mouse.json. Restore the file and reopen Capeshift.") }
+            return saved
+        }
+        if case .failure(let error) = mouseProfile { issues.append(error.localizedDescription) }
+        let mousePreferences = (try? mouseProfile.get()) ?? MousePreferences()
+        var audioPreferences = AudioPreferences()
+        do { audioPreferences = try store.load("audio", default: audioPreferences) }
+        catch { issues.append(error.localizedDescription) }
+        let audio = AudioDevices(
+            audioPreferences, labels: labels, bound: Set(bindings.keys), mouse: mousePreferences.commandIDs)
+        self.audio = audio
+        audio.saveLabels = { [store] in try store.save($0, as: "audio-bindings") }
+        audio.labelError = { [weak self] in self?.desktop.notice($0, error: true) }
+
         // Text fields follow these, and curly quotes would break templates such as {date format="…"}.
         // Set in Capeshift's own domain, since `register` loses to the system-wide setting.
         for key in ["NSAutomaticQuoteSubstitutionEnabled", "NSAutomaticDashSubstitutionEnabled"] {
@@ -327,7 +361,8 @@ struct CapeshiftApp: App {
                 camera.action, camera.choiceAction, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
                 openQuicklink, runAppleShortcut, manager, lookup, clean,
-            ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions + audio.actions + colors, workflows: workflows
+            ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions + audio.outputActions
+                + system.playbackActions + audio.actions + colors, workflows: workflows
         ) {
             await MainActor.run { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
         }
@@ -349,26 +384,7 @@ struct CapeshiftApp: App {
         editor.save = { [weak self] frame, context in
             await self?.perform(Candidate(savePNG.info, value: .image(frame)), context) ?? false
         }
-        system.notice = { [weak self] in self?.desktop.notice($0) }
-        issues = runtime.issues
-        var recovered = true
-        do { try store.recoverSync() } catch {
-            recovered = false
-            issues.append("Settings recovery failed: " + error.localizedDescription)
-        }
-        do { launcher.preferences = try store.load("search", default: SearchPreferences()) } catch {
-            issues.append(error.localizedDescription)
-        }
-        var bindings = HotKeys.defaults
-        do { bindings = try store.load("shortcuts", default: bindings) } catch {
-            issues.append(error.localizedDescription)
-        }
-        bindings[settings.id] = nil
-        var labels = AudioLabels()
-        do { labels = try store.loadCache("audio-bindings", default: labels) }
-        catch { issues.append(error.localizedDescription) }
-        audio.saveLabels = { [store] in try store.save($0, as: "audio-bindings") }
-        audio.labelError = { [weak self] in self?.desktop.notice($0, error: true) }
+        issues.insert(contentsOf: runtime.issues, at: 0)
         var disabled = Set<String>()
         do { disabled = try store.load("disabled", default: disabled) } catch {
             issues.append(error.localizedDescription)
@@ -433,22 +449,12 @@ struct CapeshiftApp: App {
         }
         remapper.onFailure = { [weak self] message in self?.desktop.notice(message, error: true) }
         remapper.restore()
-        var mouseCommands = Set<String>()
         do {
             let recovery = try store.load("mouse-recovery", default: MouseRecovery())
-            // Restore hardware independently of a damaged profile. Never save the fallback over it.
-            let profile = Result {
-                let saved = try store.load("mouse", default: MousePreferences())
-                guard saved.valid else { throw Failure.message("Invalid mouse.json. Restore the file and reopen Capeshift.") }
-                return saved
-            }
-            if case .failure(let error) = profile { issues.append(error.localizedDescription) }
-            let mousePreferences = (try? profile.get()) ?? MousePreferences()
-            mouseCommands = mousePreferences.commandIDs
             mouse = try MouseController(
                 mousePreferences, recovery: recovery, monitor: monitor,
                 save: { [store, audio] value in
-                    _ = try profile.get()
+                    _ = try mouseProfile.get()
                     try store.save(value, as: "mouse")
                     audio.rememberMouse(value.commandIDs)
                 },
@@ -466,8 +472,6 @@ struct CapeshiftApp: App {
                 })
             mouseSetup = try store.load("mouse-setup", default: Optional<MousePreferences>.none)
         } catch { issues.append(error.localizedDescription) }
-        audio.restore(labels, bound: Set(bindings.keys), mouse: mouseCommands)
-        keys.updateTargets(shortcutTargets)
         desktop.pauseMouse = { [weak self] in self?.mouse?.setEnabled(false) }
         desktop.mouseEnabled = { [weak self] in self?.mouse?.enabled == true }
         startRates()
@@ -479,11 +483,10 @@ struct CapeshiftApp: App {
         startAssistant()
         startPages()
         keys.acceptsBoundCommand = { [audio] in audio.contains($0) }
-        do { audio.load(try store.load("audio", default: AudioPreferences())) }
-        catch { issues.append(error.localizedDescription) }
         audio.save = { [store] in try store.save($0, as: "audio") }
         audio.openSettings = { [weak self] in self?.configure(page: .audio) }
         audio.notice = { [weak self] in self?.desktop.audioNotice($0) }
+        audio.outputNotice = { [weak self] in self?.desktop.notice($0) }
         audio.changed = { [weak self] in
             guard let self else { return }
             keys.updateTargets(shortcutTargets)
@@ -933,7 +936,7 @@ struct CapeshiftApp: App {
     ) {
         palette.hide()
         guard let keys, let layer, let remapper, let history, let library, let quicklinks, let expander, let meetings,
-            let browsers, let assistant, let aiCommands, let pages
+            let browsers, let assistant, let aiCommands, let pages, let audio
         else { return }
         let page = requestedPage ?? requested.map { keys.isWindowCommand($0) ? .windows : .commands }
         if let requested { keys.requested = requested }

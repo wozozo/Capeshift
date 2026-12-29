@@ -9,56 +9,7 @@ import XCTest
 @testable import WindowLayout
 
 final class SystemTests: XCTestCase {
-    @MainActor func testSystemCommands() async throws {
-        let output = AudioRoute(uid: "a/b", name: "Headset", direction: .output)
-        let input = AudioRoute(uid: "a/b", name: "Headset", direction: .input)
-        let other = AudioRoute(uid: "other", name: "Headset", direction: .output)
-        XCTAssertNotEqual(output.candidate.id, input.candidate.id)
-        XCTAssertNotEqual(output.candidate.id, other.candidate.id)
-        XCTAssertEqual(output.candidate.id, AudioRoute(uid: "a/b", name: "New", direction: .output).candidate.id)
-        XCTAssertTrue(output.candidate.allowsShortcut)
-        XCTAssertEqual(output.candidate.info.id, "audio.setOutput")
-        XCTAssertEqual(input.candidate.info.id, "audio.setInput")
-        var active = output
-        active.current = true
-        active.relatedInput = input.uid
-        let devices = AudioDevices.ordered([other, active, input])
-        let pairs = AudioDevices.related(in: devices)
-        XCTAssertEqual(pairs.map(\.output), [output.uid])
-        XCTAssertTrue(AudioDevices.related(in: [active, other]).isEmpty)
-        XCTAssertEqual(pairs.first?.id, AudioDevices.related(in: [input, active]).first?.id)
-        XCTAssertTrue(devices[0].current)
-        XCTAssertEqual(Set(devices.map { $0.name }).count, 3)
-        let audio = AudioDevices()
-        let legacy = try JSONDecoder().decode(AudioLabels.self, from: JSONEncoder().encode([output, input]))
-        audio.restore(legacy, bound: [output.candidate.id])
-        XCTAssertEqual(audio.shortcutTargets.map(\.id), [Microphone.shortcut.id, output.candidate.id])
-        XCTAssertTrue(audio.candidates.isEmpty)
-        XCTAssertFalse(audio.contains(output.candidate))
-        let pair = try XCTUnwrap(pairs.first).candidate
-        let labels = AudioLabels(titles: [pair.id: pair.info.title])
-        audio.restore(try JSONDecoder().decode(AudioLabels.self, from: JSONEncoder().encode(labels)), bound: [pair.id])
-        XCTAssertEqual(audio.shortcutTargets.last?.id, pair.id)
-        XCTAssertEqual(audio.shortcutTargets.last?.info.title, pair.info.title + " · Disconnected")
-        var failed = false
-        audio.saveLabels = { _ in throw Failure.invalid }
-        audio.labelError = { _ in failed = true }
-        audio.restore(labels, bound: [], mouse: [pair.id])
-        audio.remember([])
-        XCTAssertEqual(audio.shortcutTargets.last?.info.title, pair.info.title + " · Disconnected")
-        XCTAssertFalse(failed)
-        audio.rememberMouse([])
-        XCTAssertTrue(failed)
-        XCTAssertEqual(audio.shortcutTargets.map(\.id), [Microphone.shortcut.id])
-        audio.choose = { _, _ in XCTAssertTrue(Thread.isMainThread) }
-        audio.openSettings = { XCTAssertTrue(Thread.isMainThread) }
-        let runtime = Runtime(audio.actions, workflows: [], authorize: { false })
-        for command in ["audio.chooseOutput", "audio.chooseInput", "audio.settings"] {
-            _ = try await runtime.execute(command, context: Invocation(display: 0, frontPID: nil))
-        }
-        audio.save = { _ in throw Failure.invalid }
-        XCTAssertThrowsError(try audio.update { $0.speak = true })
-        XCTAssertFalse(audio.preferences.speak)
+    @MainActor func testSystemCommands() {
         let infos = SystemCommand.allCases.map(\.info)
         for info in infos {
             XCTAssertNotNil(NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil), info.id)
@@ -74,11 +25,6 @@ final class SystemTests: XCTestCase {
         ]
         XCTAssertEqual(quitTargets(apps, own: 5, keeping: nil), [2, 3])
         XCTAssertEqual(quitTargets(apps, own: 5, keeping: 2), [3])
-
-        XCTAssertEqual(steppedVolume(0.5, by: 1), 0.5625)
-        XCTAssertEqual(steppedVolume(0.52, by: -1), 0.4375)
-        XCTAssertEqual(steppedVolume(0.99, by: 1), 1)
-        XCTAssertEqual(steppedVolume(0.01, by: -1), 0)
 
         XCTAssertTrue(isEjectable(internal: false, removable: false, local: true))
         XCTAssertTrue(isEjectable(internal: nil, removable: false, local: true))  // Disk image
