@@ -18,7 +18,7 @@ import SystemCommands
 
     private let monitor: KeyMonitor
     private let launcher: Launcher
-    private let desktop: Desktop
+    private let notices: Notices
     private let panels: PanelHost
     private let watcher: ClipboardWatcher
     private let paster: SnippetPaster
@@ -54,12 +54,12 @@ import SystemCommands
             }, settings: { [weak self] in self?.configure(.snippets) }))
 
     init(
-        _ saved: SavedSettings, monitor: KeyMonitor, launcher: Launcher, desktop: Desktop, panels: PanelHost,
+        _ saved: SavedSettings, monitor: KeyMonitor, launcher: Launcher, notices: Notices, panels: PanelHost,
         changed: @escaping (SyncProfile.Section) -> Void
     ) {
         self.monitor = monitor
         self.launcher = launcher
-        self.desktop = desktop
+        self.notices = notices
         self.panels = panels
         let store = saved.store
         let history = ClipboardHistory(saved.loadOptional("history", default: HistoryPreferences()).value) {
@@ -73,7 +73,7 @@ import SystemCommands
             changed(.snippets)
         }
         self.snippets = snippets
-        paster = SnippetPaster(watcher: watcher) { desktop.notice($0, error: $1) }
+        paster = SnippetPaster(watcher: watcher) { notices.show($0, error: $1) }
         expander = Expander(monitor: monitor) { try snippets.setEnabled($0) }
     }
 
@@ -89,7 +89,7 @@ import SystemCommands
             let snippet = snippets.preferences.snippets.first { $0.keyword == keyword }
             Task { await self.paster.expand(keyword, snippet, with: self.expander) }
         }
-        expander.onFailure = { [desktop] in desktop.notice($0, error: true) }
+        expander.onFailure = { [notices] in notices.show($0, error: true) }
         snippets.changed = { [weak self] in self?.updateExpander() }
         updateExpander()
         expander.restore(snippets.preferences.enabled)
@@ -148,10 +148,10 @@ import SystemCommands
                     throw Failure.message("This entry is no longer in your history.")
                 }
                 try await watcher.write(content, source: entry.source)
-                if paste { self.paste(context) } else { desktop.notice("Copied") }
+                if paste { self.paste(context) } else { notices.show("Copied") }
                 try await history.store.touch(entry.id)
             } catch {
-                desktop.notice(error.localizedDescription, error: true)
+                notices.show(error.localizedDescription, error: true)
             }
         }
     }
@@ -163,7 +163,7 @@ import SystemCommands
         } else {
             unsent = unsentPaste()
         }
-        if let unsent { desktop.notice(unsent.message, error: unsent.error) }
+        if let unsent { notices.show(unsent.message, error: unsent.error) }
     }
 
     private func pick(_ format: PickFormat, _ context: Invocation) async throws {
@@ -172,7 +172,7 @@ import SystemCommands
         invocation.clipboardChangeCount = clipboardRevision
         let text = try await sampler.pick(format)
         _ = try await writeText.run(.text(text), invocation)
-        desktop.notice("Copied \(text)")
+        notices.show("Copied \(text)")
         await watcher.poll()
     }
 

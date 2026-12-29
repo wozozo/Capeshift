@@ -29,7 +29,10 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
 /// Creates the features and connects them with each other, the palette and the menu bar.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let saved = SavedSettings()
-    private let desktop = Desktop()
+    private let menu = StatusMenu()
+    private let notices = Notices()
+    private let appWindows = AppWindows()
+    private let recognitionPanel = RecognitionPanel()
     private let launcher = Launcher()
     private let monitor = KeyMonitor()
     private let appleShortcuts = AppleShortcutLibrary()
@@ -120,7 +123,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         startBrowsers()
         connectMenu()
         connectPalette()
-        if !openedByLink && !openedAtLogin { togglePalette(Desktop.context()) }
+        if !openedByLink && !openedAtLogin { togglePalette(.current()) }
         Task {
             await launcher.refresh()
             keys.updateTargets(shortcutTargets)
@@ -140,12 +143,12 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         launcher.disabled = keys.disabled
         let changed: (SyncProfile.Section) -> Void = { [weak self] in self?.sync.changed($0) }
         keyboard = KeyboardFeature(
-            saved, monitor: monitor, keys: keys, launcher: launcher, desktop: desktop, panels: panels,
-            send: { [weak self] in self?.trigger($0) }, changed: changed)
+            saved, monitor: monitor, keys: keys, launcher: launcher, notices: notices, menu: menu,
+            panels: panels, send: { [weak self] in self?.trigger($0) }, changed: changed)
         keyboard.busy = { [weak self] in self?.clipboard.pasting == true }
         mouse = MouseFeature(saved)
         audio = AudioFeature(
-            saved, keys: keys, desktop: desktop, bound: Set(bindings.keys), mouse: mouse.commandIDs)
+            saved, keys: keys, notices: notices, menu: menu, bound: Set(bindings.keys), mouse: mouse.commandIDs)
         let links = saved.loadOptional("quicklinks", default: QuicklinkPreferences())
         quicklinks = QuicklinkLibrary(
             links.value, issue: links.issue, reserved: { [launcher] in launcher.preferences.reservedWords }
@@ -154,9 +157,11 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             changed(.quicklinks)
         }
         clipboard = ClipboardFeature(
-            saved, monitor: monitor, launcher: launcher, desktop: desktop, panels: panels, changed: changed)
+            saved, monitor: monitor, launcher: launcher, notices: notices, panels: panels, changed: changed)
         clipboard.configure = { [weak self] in self?.configure(page: $0) }
-        ai = AIFeature(saved, desktop: desktop, panels: panels, changed: changed) { [saved, keys] id, next in
+        ai = AIFeature(
+            saved, notices: notices, windows: appWindows, panels: panels, changed: changed
+        ) { [saved, keys] id, next in
             try saved.save(next, as: "ai-commands", releasing: id, from: keys)
             changed(.assistant)
             changed(.shortcuts)
@@ -189,7 +194,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         ai.selection = { [clipboard] in try await clipboard?.selection($0) }
         ai.paste = { [clipboard] in clipboard?.paste($0, $1) }
         ai.copy = { [weak self] text in
-            Task { await self?.perform(Candidate(Commands.copyAnswer, value: .text(text)), Desktop.context()) }
+            Task { await self?.perform(Candidate(Commands.copyAnswer, value: .text(text)), .current()) }
         }
         ai.configure = { [weak self] in self?.configure(page: .assistant, scrollTo: $0) }
         ai.sharesChats = { [weak self] in self?.sync.sharesChats == true }
@@ -273,14 +278,14 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
                 guard let self, !keys.disabled.contains(id) else { return }
                 guard let item = keys.target(id), keys.canAssignToMouse(item) else {
                     if AudioDevices.isDeviceTarget(id) {
-                        desktop.notice("Audio device disconnected or profile unavailable.", error: true)
+                        notices.show("Audio device disconnected or profile unavailable.", error: true)
                     }
                     return
                 }
                 trigger(id)
             })
-        desktop.pauseMouse = { [mouse] in mouse?.controller?.setEnabled(false) }
-        desktop.mouseEnabled = { [mouse] in mouse?.controller?.enabled == true }
+        menu.pauseMouse = { [mouse] in mouse?.controller?.setEnabled(false) }
+        menu.mouseEnabled = { [mouse] in mouse?.controller?.enabled == true }
     }
 
     private func startRates() {
@@ -310,8 +315,8 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         meetings = MeetingCalendar(saved.load("calendar", default: MeetingPreferences())) { [saved] in
             try saved.store.save($0, as: "calendar")
         }
-        meetings.notice = { [desktop] in desktop.notice($0, error: true) }
-        meetings.asking = { [desktop] in desktop.keepSettingsInFront($0) }
+        meetings.notice = { [notices] in notices.show($0, error: true) }
+        meetings.asking = { [appWindows] in appWindows.keepSettingsInFront($0) }
         meetings.openSettings = { [weak self] in self?.configure(page: .calendar) }
         meetings.start()
     }
@@ -334,8 +339,8 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             try saved.store.save($0, as: "browsers")
             self?.sync.changed(.browsers)
         }
-        router.notice = { [desktop] in desktop.notice($0, error: true) }
-        router.asking = { [desktop] in desktop.keepSettingsInFront($0) }
+        router.notice = { [notices] in notices.show($0, error: true) }
+        router.asking = { [appWindows] in appWindows.keepSettingsInFront($0) }
         browsers = router
         for link in earlyLinks { router.receive(link.urls, source: link.source, choosing: link.choosing) }
         earlyLinks = []
@@ -354,21 +359,27 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             keys: keys, launcher: launcher, quicklinks: quicklinks, meetings: meetings, browsers: router,
             clipboard: clipboard, ai: ai, audio: audio, keyboard: keyboard, mouse: mouse, sync: sync, raycast: raycast,
             saveSearch: { [unowned self] in try saveSearch($0) }, open: { [weak self] in self?.configure(page: $0) },
-            closeAudio: { [desktop] in desktop.closeSettings(ifShowing: .audio) })
+            closeAudio: { [appWindows] in appWindows.closeSettings(ifShowing: .audio) })
     }
 
     private func connectMenu() {
-        desktop.open = { [weak self] id in
+        menu.open = { [weak self] id in
             guard let self else { return }
             if monitor.cleaning && id == "system.lock" {
-                desktop.notice("Resume the keyboard before locking the screen.", error: true)
+                notices.show("Resume the keyboard before locking the screen.", error: true)
                 return
             }
             trigger(id, fromMenu: true)
         }
-        desktop.menuKey = { [keys] id in id == Commands.settings.id ? (",", .command) : keys?.menuKey(id) }
-        desktop.menuHidden = { [launcher] in launcher.disabled.contains($0) }
-        desktop.install(Commands.menu(global))
+        menu.key = { [keys] id in id == Commands.settings.id ? (",", .command) : keys?.menuKey(id) }
+        menu.install(
+            Commands.menu(global),
+            groups: [
+                "Audio": MenuGroup("waveform", items: { [audio] in audio?.profileMenu ?? [] }),
+                "Color Picker": MenuGroup("eyedropper", hidden: { [launcher] in launcher.disabled.contains($0) }),
+                "System": MenuGroup("gearshape.2"),
+                "Window": MenuGroup("macwindow"),
+            ])
     }
 
     private func connectPalette() {
@@ -453,7 +464,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         if let requested { keys.requested = requested }
         sync.settingsOpened()
         refreshAppleShortcuts()
-        desktop.configure(
+        appWindows.configure(
             issues: runtime.issues + saved.issues, requestedPage: page, item: requested ?? row,
             shortcuts: keys.$targets.map { targets in
                 targets.map { SettingsMatch(shortcut: $0, isWindowCommand: keys.isWindowCommand($0.id)) }
@@ -481,7 +492,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         guard let item = keys.target(id) ?? global.first(where: { $0.id == id }).map({ Candidate($0) }) else {
             return
         }
-        let context = Desktop.context()
+        let context = Invocation.current()
         panels.close(unless: id == Commands.openPalette.id ? palette : clipboard.toggledPanel(id))
         let target = item.value.kind == .app ? Candidate(toggleApp.info, value: item.value) : item
         execute(target, context)
@@ -503,29 +514,29 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         do {
             let result = try await runtime.execute(item.info.id, value: item.value, context: context)
             launcher.record(item, result: result)
-            if let message = item.info.completion { desktop.notice(message) }
+            if let message = item.info.completion { notices.show(message) }
             return true
         } catch is CancellationError {
             return false
         } catch Failure.permission, Failure.accessibility, Failure.automation {
-            configure(page: .general, scrollTo: Desktop.permissions)
+            configure(page: .general, scrollTo: AppWindows.permissions)
         } catch {
-            desktop.notice(error.localizedDescription, error: true)
+            notices.show(error.localizedDescription, error: true)
         }
         return false
     }
 
     private func presentProcesses(_ context: Invocation, port: Int? = nil) {
         guard !launcher.disabled.contains(Commands.processes.id) else { return }
-        processPanel.show(context, ports: port != nil, port: port) { [desktop] in desktop.notice($0) }
+        processPanel.show(context, ports: port != nil, port: port) { [notices] in notices.show($0) }
     }
 
     private func recognizeText(_ value: Value, _ context: Invocation) async throws -> Value {
         let id = context.executionID
-        try desktop.beginRecognition { [runtime] in
+        try recognitionPanel.begin { [runtime] in
             Task { await runtime?.cancel(id) }
         }
-        defer { desktop.endRecognition() }
+        defer { recognitionPanel.end() }
         return try await recognize.run(value, context)
     }
 }

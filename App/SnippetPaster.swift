@@ -133,7 +133,7 @@ func unsentPaste(_ error: Error? = nil) -> (message: String, error: Bool) {
 
     /// Copies the text as an ordinary copy, which the history records.
     private func write(_ text: String) async throws {
-        _ = try await writeText.run(.text(text), Desktop.context())
+        _ = try await writeText.run(.text(text), .current())
     }
 
     /// Fills in the placeholders after receiving any copy made since the last check.

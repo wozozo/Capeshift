@@ -16,13 +16,18 @@ import Input
 
     private let saved: SavedSettings
     private let keys: HotKeys
-    private let desktop: Desktop
+    private let notices: Notices
+    private let menu: StatusMenu
 
     /// `bound` and `mouse` have the IDs of the items with a shortcut or on a mouse button.
-    init(_ saved: SavedSettings, keys: HotKeys, desktop: Desktop, bound: Set<String>, mouse: Set<String>) {
+    init(
+        _ saved: SavedSettings, keys: HotKeys, notices: Notices, menu: StatusMenu, bound: Set<String>,
+        mouse: Set<String>
+    ) {
         self.saved = saved
         self.keys = keys
-        self.desktop = desktop
+        self.notices = notices
+        self.menu = menu
         var labels = AudioLabels()
         do { labels = try saved.store.loadCache("audio-bindings", default: labels) } catch {
             saved.report(error.localizedDescription)
@@ -30,23 +35,23 @@ import Input
         devices = AudioDevices(
             saved.load("audio", default: AudioPreferences()), labels: labels, bound: bound, mouse: mouse)
         devices.saveLabels = { [saved] in try saved.store.save($0, as: "audio-bindings") }
-        devices.labelError = { [desktop] in desktop.notice($0, error: true) }
+        devices.labelError = { [notices] in notices.show($0, error: true) }
     }
 
     func start() {
         keys.acceptsBoundCommand = { [devices] in devices.contains($0) }
         devices.save = { [saved] in try saved.store.save($0, as: "audio") }
         devices.openSettings = { [weak self] in self?.configure() }
-        devices.notice = { [desktop] in desktop.audioNotice($0) }
-        devices.outputNotice = { [desktop] in desktop.notice($0) }
+        devices.notice = { [notices] in notices.showLater($0) }
+        devices.outputNotice = { [notices] in notices.show($0) }
         devices.changed = { [weak self] in self?.changed() }
         devices.choose = { [weak self] in self?.choose($0, $1) }
         connectMicrophone()
-        desktop.audioProfiles = { [devices, keys] in
-            devices.profileMenu.filter { !keys.disabled.contains($0.id) }
-        }
         devices.start()
     }
+
+    /// The profiles to offer in the menu bar.
+    var profileMenu: [Candidate] { devices.profileMenu.filter { !keys.disabled.contains($0.id) } }
 
     /// Deletes the profile together with its key.
     func release(_ id: String, _ next: AudioPreferences) throws {
@@ -76,7 +81,7 @@ import Input
         microphone.registration = { [weak keys] in keys?.holdRegistration }
         microphone.primaryDown = { [weak keys] in keys?.holdPrimaryDown == true }
         microphone.keyDown = { [weak keys] in keys?.holdDown == true }
-        microphone.alert = { [desktop] in desktop.notice($0, error: true) }
-        microphone.indicator = { [desktop] in desktop.microphoneIndicator($0, description: $1) }
+        microphone.alert = { [notices] in notices.show($0, error: true) }
+        microphone.indicator = { [menu] in menu.microphoneIndicator($0, description: $1) }
     }
 }

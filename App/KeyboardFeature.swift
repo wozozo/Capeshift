@@ -16,24 +16,27 @@ import Preferences
     private let saved: SavedSettings
     private let keys: HotKeys
     private let launcher: Launcher
-    private let desktop: Desktop
+    private let notices: Notices
+    private let menu: StatusMenu
     private let panel: CleaningPanel
 
     init(
-        _ saved: SavedSettings, monitor: KeyMonitor, keys: HotKeys, launcher: Launcher, desktop: Desktop,
-        panels: PanelHost, send: @escaping (String) -> Void, changed: @escaping (SyncProfile.Section) -> Void
+        _ saved: SavedSettings, monitor: KeyMonitor, keys: HotKeys, launcher: Launcher, notices: Notices,
+        menu: StatusMenu, panels: PanelHost, send: @escaping (String) -> Void,
+        changed: @escaping (SyncProfile.Section) -> Void
     ) {
         self.saved = saved
         self.monitor = monitor
         self.keys = keys
         self.launcher = launcher
-        self.desktop = desktop
+        self.notices = notices
+        self.menu = menu
         panel = CleaningPanel(panels)
         let store = saved.store
         cleaningDuration = saved.load("keyboard-cleaning", default: .ask)
         layer = Layer(
             monitor: monitor, tap: Commands.openPalette.id, capture: "screen.preview", text: "screen.text", send: send,
-            hint: { desktop.layerHint($0) }, save: { try store.save($0, as: "layer") })
+            hint: { notices.layerHint($0) }, save: { try store.save($0, as: "layer") })
         remapper = Remapper(saved.load("remaps", default: RemapPreferences()), monitor: monitor) {
             try store.save($0, as: "remaps")
             changed(.remaps)
@@ -45,9 +48,9 @@ import Preferences
         panel.resume = { [weak monitor] in monitor?.resumeKeyboard() }
         monitor.cleaningStarted = { [weak panel] in panel?.started($0) }
         monitor.cleaningEnded = { [weak self] in self?.cleaningEnded($0) }
-        layer.onFailure = { [desktop] in desktop.notice($0, error: true) }
+        layer.onFailure = { [notices] in notices.show($0, error: true) }
         if saved.load("layer", default: false) { layer.set(true, restoring: true) }
-        remapper.onFailure = { [desktop] in desktop.notice($0, error: true) }
+        remapper.onFailure = { [notices] in notices.show($0, error: true) }
         remapper.restore()
     }
 
@@ -76,17 +79,17 @@ import Preferences
         }
         try monitor.clean(duration)
         keys.cleaning = true
-        desktop.resumeKeyboard = panel.resume
+        menu.resumeKeyboard = panel.resume
         panel.show(on: context.display)
     }
 
     private func cleaningEnded(_ error: String?) {
         keys.cleaning = false
-        desktop.resumeKeyboard = nil
+        menu.resumeKeyboard = nil
         let active = panel.active
         panel.hide()
         if let error {
-            desktop.notice(active ? "Keyboard resumed early. " + error : error, error: true)
-        } else if active { desktop.notice("Keyboard resumed") }
+            notices.show(active ? "Keyboard resumed early. " + error : error, error: true)
+        } else if active { notices.show("Keyboard resumed") }
     }
 }

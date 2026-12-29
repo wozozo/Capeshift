@@ -12,7 +12,8 @@ import SwiftUI
 
     private var current: Open?
 
-    /// Closes the open panel first. `shortcut` returns whether the panel used a global shortcut. `closed` is called once.
+    /// Closes the open panel first. `shortcut` returns whether the panel used a global shortcut.
+    /// `closed` is called once.
     func open(
         _ owner: AnyObject, _ window: KeyPanel, content: some View, question: Bool = false,
         shortcut: @escaping (NSEvent) -> Bool = { _ in false }, closed: @escaping () -> Void = {}

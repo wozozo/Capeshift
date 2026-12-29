@@ -56,7 +56,7 @@ import WindowLayout
                         "macOS is blocking clipboard access. Always allow Capeshift to save your history.",
                         blocked: { clipboardAccessBlocked })
                 },
-                deleteEntries: { Task { await clipboard.presentHistory(Desktop.context(), deleting: true) } })
+                deleteEntries: { Task { await clipboard.presentHistory(.current(), deleting: true) } })
         case .colorPicker: colorPage
         case .snippets:
             ExpansionSettings(clipboard.expander)
