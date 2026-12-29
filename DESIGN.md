@@ -92,7 +92,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 [CommandIcon](Modules/Sources/AppShell/CommandIcon.swift) draws each icon in SwiftUI from an SF Symbol. No image asset or generation prompt is needed.
 
-1. Choose a symbol available on macOS 14 that remains recognizable at 18 pt. Set it on the command's `Descriptor`. For a new submenu, also choose its group symbol in [Desktop.install](Modules/Sources/AppShell/Desktop.swift). For a Settings page, set [SettingsPage.symbol](Modules/Sources/AppShell/SettingsPage.swift).
+1. Choose a symbol available on macOS 14 that remains recognizable at 18 pt. Set it on the command's `Descriptor`. For a new submenu, also add its symbol to `connectMenu` in [AppDelegate](App/AppDelegate.swift). For a Settings page, set [SettingsPage.symbol](Modules/Sources/AppShell/SettingsPage.swift).
 2. Check `CommandIcon.tint` before adding a color. The same symbol shares one color across the app. For example, add a new speaker symbol beside `speaker.wave.2` for pink, or a clipboard variant beside `list.clipboard` for orange. Use red for mute or quit actions. Unlisted symbols use indigo. The multicolor gradient is reserved for the eyedropper.
 3. For a standalone AppKit item, set `entry.image = CommandIcon.menuImage(symbol)`. This renders an 18 pt image at 2× and caches it by symbol. Keep it non-template so macOS preserves the colors. SwiftUI rows use `CommandIcon(symbol:size:)` directly.
 

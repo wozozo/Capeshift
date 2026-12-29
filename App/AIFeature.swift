@@ -19,7 +19,8 @@ import Preferences
     /// Whether chats reach other Macs now.
     var sharesChats: () -> Bool = { false }
 
-    private let desktop: Desktop
+    private let notices: Notices
+    private let windows: AppWindows
     private let panels: PanelHost
     private lazy var panel = AnswerPanel(
         panels,
@@ -29,11 +30,12 @@ import Preferences
 
     /// `remove` saves the commands without a deleted one and frees its key together.
     init(
-        _ saved: SavedSettings, desktop: Desktop, panels: PanelHost,
+        _ saved: SavedSettings, notices: Notices, windows: AppWindows, panels: PanelHost,
         changed: @escaping (SyncProfile.Section) -> Void,
         remove: @escaping (_ id: String, AICommandPreferences) throws -> Void
     ) {
-        self.desktop = desktop
+        self.notices = notices
+        self.windows = windows
         self.panels = panels
         let store = saved.store
         let preferences = saved.loadOptional("assistant", default: AssistantPreferences())
@@ -84,7 +86,7 @@ import Preferences
 
     private func presentChat() {
         Task { [assistant] in await assistant.refreshModels() }
-        desktop.showChat {
+        windows.showChat {
             ChatView(
                 chats, assistant, render: { chatText($0, partial: $1, scale: $2) },
                 copy: { [weak self] in self?.copy($0) }, settings: { [weak self] in self?.configure(nil) },
@@ -126,7 +128,7 @@ import Preferences
     private func answerPage(_ context: Invocation, title: String, loading: String, ask: @escaping Ask) {
         guard pages.preferences.enabled else {
             configure(PageSettings.row)
-            return desktop.notice("Turn on Read Pages with Raycast Companion first.")
+            return notices.show("Turn on Read Pages with Raycast Companion first.")
         }
         let app = context.frontPID.flatMap { NSRunningApplication(processIdentifier: $0) }?.bundleIdentifier
         panel.show(context, title: title, loading: loading, replaces: false, markdown: true) {

@@ -253,6 +253,29 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(closed, ["A", "B", "C", "D"])
     }
 
+    func testNoticeQueue() {
+        var queue = NoticeQueue()
+        XCTAssertFalse(queue.postpone("A"))
+        queue.show(.message)
+        XCTAssertFalse(queue.postpone("A"))  // ふつうの通知は、すぐ置き換える
+        XCTAssertNil(queue.ended())
+
+        // エラーとレイヤーの表示中に届いた通知は待ち、終わった後に1回だけ出す。同じ通知は続けて積まない
+        for shown in [NoticeQueue.Shown.error, .layer] {
+            queue.show(shown)
+            for message in ["A", "A", "B", "A"] { XCTAssertTrue(queue.postpone(message)) }
+            XCTAssertEqual(queue.ended(), "A\nB\nA")
+            XCTAssertEqual(queue.shown, .nothing)
+            XCTAssertNil(queue.ended())
+        }
+
+        // 別の通知に置き換わっても、待っている通知は失わない
+        queue.show(.error)
+        XCTAssertTrue(queue.postpone("A"))
+        queue.show(.message)
+        XCTAssertEqual(queue.ended(), "A")
+    }
+
     @MainActor func testPanelReturnsFocus() throws {
         let settings = SettingsPanel(
             contentRect: CGRect(x: 0, y: 0, width: 80, height: 40), styleMask: [.titled, .nonactivatingPanel],
@@ -286,22 +309,22 @@ final class PanelTests: XCTestCase {
         // チャットも、背後にあればキー入力を奪わない。Dockには、設定かチャットが開いている間だけ出る
         let policy = NSApp.activationPolicy()
         defer { NSApp.setActivationPolicy(policy) }
-        let desktop = Desktop()
-        desktop.showChat { EmptyView() }
-        desktop.chat?.alphaValue = 0
-        desktop.configure(issues: [], prompt: EmptyModifier()) { _, _ in EmptyView() }
-        desktop.settings?.alphaValue = 0
+        let windows = AppWindows()
+        windows.showChat { EmptyView() }
+        windows.chat?.alphaValue = 0
+        windows.configure(issues: [], prompt: EmptyModifier()) { _, _ in EmptyView() }
+        windows.settings?.alphaValue = 0
         // 表示は次の順番に回されるので、ここで済ませる
-        for window in [desktop.chat, desktop.settings] { window?.orderFrontRegardless() }
+        for window in [windows.chat, windows.settings] { window?.orderFrontRegardless() }
         XCTAssertEqual(NSApp.activationPolicy(), .regular)
-        desktop.settings?.close()
+        windows.settings?.close()
         XCTAssertEqual(NSApp.activationPolicy(), .regular)
-        desktop.chat?.close()
+        windows.chat?.close()
         XCTAssertEqual(NSApp.activationPolicy(), .accessory)
-        let content = desktop.chat?.contentView
-        desktop.showChat { EmptyView() }
-        XCTAssertTrue(desktop.chat?.contentView === content)  // 開き直しても同じ画面に戻る
-        desktop.chat?.close()
+        let content = windows.chat?.contentView
+        windows.showChat { EmptyView() }
+        XCTAssertTrue(windows.chat?.contentView === content)  // 開き直しても同じ画面に戻る
+        windows.chat?.close()
     }
 
     @MainActor func testSettingsPages() {
