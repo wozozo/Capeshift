@@ -16,30 +16,33 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 
 ### Dependency rules
 
-- `Modules/Package.swift` enforces the dependencies. Any module can depend on CommandAPI. Only the modules that handle images (Capture, Annotation, OCR, Overlay, and Clipboard) also depend on ImageAccess.
-- Feature modules and AppShell never import each other. Only CapeshiftApp connects them.
-- CommandAPI depends only on Foundation. Keep feature-specific settings types, OS objects, and enums that list every feature out of it.
+- `Modules/Package.swift` enforces the dependencies. Any module can depend on CommandAPI and on Controls, the shared parts of the UI. Only the modules that handle images (Capture, Annotation, OCR, Overlay, and Clipboard) also depend on ImageAccess.
+- Feature modules and AppShell never import each other. Only CapeshiftApp connects them, and SettingsBridge, which imports the features whose settings sync.
+- CommandAPI depends only on Foundation. Keep feature-specific settings types, OS objects, and enums that list every feature out of it. `Snippet` is there because AppShell, Snippets, and RaycastImport share it.
 - Modules expose only the types needed to create, register, and configure the feature. There is no shared AppState, no global variable for looking up services, and no notification bus for all features.
 
 ### Ownership and boundaries
 
 | Owner | Owns | Boundary |
 |---|---|---|
-| CapeshiftApp | Startup order, dependency wiring, workflows, the order of steps for pasting and expanding snippets | Only connects features to each other |
-| AppShell | The palette, history, snippet search, confirmation, and settings screens; the menu bar; the chat window; restoring focus | Doesn't decide search ranking or interpret keys |
+| CapeshiftApp | Startup order, dependency wiring, workflows, the order of steps for pasting and expanding snippets | Only connects features to each other. `AppDelegate` has the startup order and what features need from each other; each `…Feature` file wires one of them |
+| AppShell | The palette and the panels for history, snippets, processes, answers, confirmations, and keyboard cleaning; opening and closing them (`PanelHost`); the menu bar; the settings and chat windows; notices; restoring focus | Interprets keys only inside its panels. Doesn't decide search ranking, but sorts the process list |
+| Controls | Parts of the UI that features share: rows with an editor, lists of excluded apps, hints, panel shadows, links to System Settings | Knows no feature |
 | CommandRuntime | Registering definitions and handlers, type checking, running and canceling | Has no branches for individual command IDs. Leaves the Screen Recording check to an injected handler |
-| Input | MX Master 4 control, hotkeys, turned-off items, the F18 layer, key remapping, keyword detection, sending keys | Returns as soon as it has sent a run request. Doesn't call UI or capture code |
+| Input | MX Master 4 control, hotkeys, turned-off items, the F18 layer, key remapping, Clean Keyboard, keyword detection, reading the selected text, sending keys | Returns as soon as it has sent a run request. Doesn't call UI or capture code |
 | Launcher | The app index, merging and ranking candidates, usage counts, launching | Doesn't handle history |
 | Capture | Capturing the screen, area selection, preventing concurrent captures | Doesn't decide what happens to the capture |
-| ImageAccess | Immutable images and references to them, writing PNGs | Doesn't add to history |
+| ImageAccess | Immutable images and references to them, writing PNGs, the interface for drawing on an area (`Markup`) | Doesn't add to history |
 | Annotation | The editor, drawn content, undo, flattening | Leaves copying and saving to the handlers passed in |
 | OCR | Text recognition | Only returns a string; doesn't copy it |
 | Overlay | The thumbnail shown after a capture | Doesn't depend on where the capture came from |
-| Clipboard | Reading and writing the pasteboard, detecting changes, deciding what may be recorded, temporary writes and restoring | Doesn't save what it reads |
+| Clipboard | Reading and writing the pasteboard, detecting changes, deciding what may be recorded, temporary writes and restoring | Doesn't save what it reads. The Copy buttons of the process details and of Browsers write text themselves |
 | History | The history SQLite database, search, retention period and item limit | Doesn't touch the pasteboard |
-| Preferences | Saving and syncing settings; where and when chats sync | Doesn't read chats. Each feature owns its settings types, defaults, and validation |
+| Preferences | Saving and syncing settings; where and when chats sync | Doesn't read chats. Each feature owns its settings types, defaults, and validation. The synced form of the search settings is here, because the sync format has a field of its own for it |
+| SettingsBridge | What syncs: for each section, how to read, validate, and apply it, and its files (`SyncedSections`) | Only connects Preferences with the features |
 | WindowLayout | Calculating layouts, moving windows, positions for restoring | Picks the target from the app that was active just before the command was invoked |
-| SystemCommands | Defining and running system commands | Keeps confirmation text in the definitions but doesn't show the confirmation screen |
+| SystemCommands | Defining and running system commands, listing and ending processes, picking colors | Keeps confirmation text in the definitions but doesn't show the confirmation screen |
+| Audio | Volume and speaker mute, choosing devices, profiles, microphone mute and hold modes, spoken announcements, settings | Doesn't handle keys or show notices |
 | Snippets | Snippets, placeholders, import, the editor | Doesn't touch the pasteboard or keys |
 | RaycastImport | Decrypting and reading `.rayconfig`, the import screen | CapeshiftApp does the saving, through each feature |
 | Meetings | Reading events, detecting meeting links, the menu bar item and the join screen | Neither changes nor saves events |
@@ -64,7 +67,7 @@ A command uses the same definition and handler whether it is run from the palett
 
 | Workflow | Order |
 |---|---|
-| `screen.preview` | capture.choose → overlay.show |
+| `screen.preview` | capture.choose, which passes the image on to the thumbnail, the clipboard, or a file |
 | `screen.text` | capture.region → vision.readText → clipboard.writeText |
 | `screen.copy` | capture.region → clipboard.writeImage |
 | `image.edit` | image.annotate → overlay.show |
@@ -107,7 +110,7 @@ Check the new item beside its neighbors in the menu (18 pt) and palette (20 pt),
 - Clean Keyboard, the F18 layer, key remapping, and automatic expansion share one `CGEventTap`. While cleaning, the tap filters keyboard events before F18 and passes pointer events through.
 - Releasing F18 within 250 ms opens the palette; holding it longer shows the list of shortcuts. S captures an area and T recognizes text. Other keys pass through and cancel the tap.
 - Key remapping is limited to tapping a modifier key on its own (under 500 ms) and to combinations whose modifiers match exactly. Events with no left/right information are treated as left. Events sent by Capeshift are not remapped again.
-- If monitoring times out 3 times within 10 seconds, it stops and doesn't resume until it is turned on again in Keyboard settings.
+- If monitoring times out 3 times within 10 seconds, it stops and doesn't resume until the feature is turned on again in its settings or Capeshift restarts.
 - Keys are not remapped while Secure Input is active or on the login screen. Don't use this together with Karabiner-Elements or similar tools.
 - Mapping Caps Lock to Control is left to macOS settings. It arrives as right ⌃, so set the rule's Side to Either or Right.
 
@@ -122,7 +125,7 @@ Check the new item beside its neighbors in the menu (18 pt) and palette (20 pt),
 - Blank rows below the content are dropped when the user scrolls back up, since scrolling past the end shows them.
 - A scrolling capture stops growing at 30,000 pixels and keeps what it has. A fixed header is kept once.
 - Parts that stay in place while the content scrolls don't stop the capture: if whole rows don't match, only the parts that changed are compared. A fixed sidebar is repeated in pieces, and parts of tall bars at the bottom can stay in the image after large jumps, so leave them out of the selection for a clean result. With such parts, scroll less than half of the area at a time.
-- If something else is copied during text recognition or editing, the newer copy is kept.
+- If something else is copied during text recognition, the newer copy is kept. Copying in the editor always replaces the clipboard.
 - An image is released when its last reference goes away. Once a thumbnail is closed, an unsaved image is gone.
 - The editor shows the whole image. If that would make it less than half as large as fitting it to the width, it is fitted to the width and scrolls instead.
 - Drawn content is flattened, and the original image is not included in the output. Mosaic can sometimes be reversed, so use blackout for sensitive information.
@@ -156,7 +159,7 @@ Check the new item beside its neighbors in the menu (18 pt) and palette (20 pt),
 ### Choosing models
 
 - Each command follows the default model or has a model of its own. The default is `muse-ember-1.1` with `minimal` reasoning. A command that follows the default uses its reasoning too.
-- The list of models is read from OpenCode Go, without the API key, each time the AI page opens. It isn't saved. If it can't be read, the previous list and the saved choices stay usable.
+- The list of models is read from OpenCode Go, without the API key, each time the AI page, AI Chat, or a list of models opens. It isn't saved. If it can't be read, the previous list and the saved choices stay usable.
 - Only models for text are listed, with the levels of reasoning each one accepts. Auto leaves `reasoning_effort` out of the request. Changing the model drops a level that the new one doesn't accept.
 - A saved model that is no longer listed is shown as unavailable and never replaced by another one. The error of the server is shown when it is used.
 - The list says whether a provider keeps text or trains on it, but not for how long it keeps it.
@@ -230,8 +233,8 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | File | Contents | Sync |
 |---|---|---|
 | `search.json` | Web search, switching to English input on open | On by default |
-| `shortcuts.json` | Keys for commands, apps, and Apple shortcuts | On by default, except Apple shortcuts and Audio commands |
-| `audio.json`, `audio-bindings.json` | Audio preferences, linked devices and device labels | Local only |
+| `shortcuts.json` | Keys for commands, apps, and Apple shortcuts | On by default, except Apple shortcuts and the commands for audio devices, profiles, and the microphone. Volume and Toggle Output Mute sync |
+| `audio.json`, `audio-bindings.json` | Audio preferences, linked devices and device labels. Labels that can't be read are moved to `audio-bindings.json.invalid-<UUID>` and start empty | Local only |
 | `snippets.json` | Snippets, excluded apps, whether automatic expansion is on | Optional, except the on/off state |
 | `quicklinks.json` | Links | Optional |
 | `keyboard-cleaning.json` | Default duration for Clean Keyboard | No |
@@ -254,7 +257,7 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `sync-transaction.json` | Recovery data that exists only while changes are being applied | No |
 | `Backups/settings.json` | Shared settings from before each of the last 5 applies | No |
 
-Usage counts, the text size of chats, and the appearance are kept in UserDefaults, and launch at login is kept in macOS login items.
+Usage counts, the text size of chats, the appearance, the transparency and positions of the panels, and the frame of the chat window are kept in UserDefaults, and launch at login is kept in macOS login items.
 
 ## Syncing between Macs
 
@@ -306,6 +309,12 @@ Each device file holds one copy of the latest version of all settings. UUIDs are
 - If only versions older than the known one arrive, settings are not rolled back.
 - Automatic processing stops if content differs under the same `clock`, if there is a conflicted copy, or if a known file has disappeared. Deleting files from the folder is not treated as resetting the settings.
 - To resolve a conflicted copy, use Finder to keep both files somewhere else, put the correct file back, and then press Check Now.
+
+### Adding a section
+
+1. Add a case and its title to `SyncProfile.Section`.
+2. Define it in [SyncedSections](Modules/Sources/SettingsBridge/SyncedSections.swift): reading, validation, applying, and its files.
+3. Call `changed(.section)` after the feature saves its settings.
 
 ### Applying changes
 
