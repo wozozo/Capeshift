@@ -656,6 +656,7 @@ struct CapeshiftApp: App {
             issues.append(error.localizedDescription)
         }
         meetings = MeetingCalendar(preferences) { [store] in try store.save($0, as: "calendar") }
+        meetings.applyShadow = applyPanelShadow
         meetings.notice = { [weak self] in self?.desktop.notice($0, error: true) }
         meetings.asking = { [weak self] in self?.desktop.keepSettingsInFront($0) }
         meetings.openSettings = { [weak self] in self?.configure(page: .calendar) }

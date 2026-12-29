@@ -19,6 +19,10 @@ public struct MeetingPreferences: Codable, Equatable, Sendable {
     @Published private(set) var calendars = [CalendarInfo]()
     /// Whether events are on but macOS doesn’t allow reading them.
     @Published private(set) var blocked = false
+    public var applyShadow: (NSPanel, CGFloat) -> Void {
+        get { panel.applyShadow }
+        set { panel.applyShadow = newValue }
+    }
     public var notice: (String) -> Void = { _ in }
     public var openSettings: () -> Void = {}
     /// Called with `true` before macOS asks the user something, and with `false` after the answer.

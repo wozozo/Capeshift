@@ -55,6 +55,7 @@ import SwiftUI
             })
         panel = window
         window.present(content)
+        applyPanelShadow(to: window, cornerRadius: 28)
         if startInEnglish { window.selectEnglish() }
     }
 
