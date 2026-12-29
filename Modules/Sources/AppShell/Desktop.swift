@@ -28,6 +28,10 @@ private final class RecognitionPanel: NSPanel {
     private var recognition: RecognitionPanel?
     private var toast: NSPanel?
     private var timeout: Task<Void, Never>?
+    public var resumeKeyboard: (() -> Void)? { didSet { resumeItem.isHidden = resumeKeyboard == nil } }
+    private let resumeItem = NSMenuItem(title: "Resume Keyboard", action: #selector(resumeKeys), keyEquivalent: "")
+    @objc private func resumeKeys() { resumeKeyboard?() }
+
     public var mouseEnabled: () -> Bool = { false }
     public var pauseMouse: () -> Void = {}
     private let pauseItem = NSMenuItem(title: "Restore and Stop Mouse Control", action: #selector(stopMouse), keyEquivalent: "")
@@ -55,6 +59,8 @@ private final class RecognitionPanel: NSPanel {
         status.button?.image = .capeshiftMark
         let menu = NSMenu()
         menu.delegate = self
+        resumeItem.target = self
+        resumeItem.isHidden = true
         var groups = [String: NSMenu]()
         for section in sections {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
@@ -80,6 +86,7 @@ private final class RecognitionPanel: NSPanel {
                 add(item, to: submenu)
             }
         }
+        menu.insertItem(resumeItem, at: 0)
         pauseItem.target = self
         menu.addItem(pauseItem)
         menu.addItem(.separator())

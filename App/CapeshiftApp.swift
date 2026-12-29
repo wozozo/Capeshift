@@ -135,6 +135,8 @@ struct CapeshiftApp: App {
     private var runtime: Runtime!
     private var keys: HotKeys!
     private let monitor = KeyMonitor()
+    private let cleaningPanel = CleaningPanel()
+    private var cleaningDuration = CleaningDuration.ask
     private var mouse: MouseController?
     private var mouseSetup: MousePreferences?
     private var layer: Layer!
@@ -163,6 +165,9 @@ struct CapeshiftApp: App {
         aliases: ["preferences", "settings", "shortcuts", "keys"], allowsShortcut: false)
     private let browse = Descriptor(
         "clipboard.history", "Clipboard History", "list.clipboard", aliases: ["clipboard", "history", "paste"])
+    private let cleanKeyboard = Descriptor(
+        "keyboard.clean", "Clean Keyboard…", "keyboard",
+        aliases: ["lock keyboard", "clean", "キーボード掃除", "キーボードロック", "清掃"], group: "System")
     private let processManager = Descriptor(
         "system.killProcess", "Process Manager", "waveform.path.ecg",
         aliases: [
@@ -252,6 +257,10 @@ struct CapeshiftApp: App {
             await self?.presentHistory(context)
             return .none
         }
+        let clean = Action(cleanKeyboard) { [weak self] _, context in
+            try await self?.presentCleaning(context)
+            return .none
+        }
         let manager = Action(processManager) { [weak self] _, context in
             await self?.presentProcesses(context)
             return .none
@@ -316,7 +325,7 @@ struct CapeshiftApp: App {
                 show, configure, browse, snippets, chat, translation, summary, pageSummary, videoSummary, customCommand,
                 camera.action, camera.choiceAction, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
-                openQuicklink, runAppleShortcut, manager, lookup,
+                openQuicklink, runAppleShortcut, manager, lookup, clean,
             ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions + audio.actions + colors, workflows: workflows
         ) {
             await MainActor.run { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
@@ -380,6 +389,20 @@ struct CapeshiftApp: App {
             self?.trigger(id)
         }
         launcher.disabled = keys.disabled
+        do { cleaningDuration = try store.load("keyboard-cleaning", default: CleaningDuration.ask) }
+        catch { issues.append(error.localizedDescription) }
+        cleaningPanel.resume = { [weak monitor] in monitor?.resumeKeyboard() }
+        monitor.cleaningStarted = { [weak cleaningPanel] in cleaningPanel?.started($0) }
+        monitor.cleaningEnded = { [weak self] error in
+            guard let self else { return }
+            keys.cleaning = false
+            desktop.resumeKeyboard = nil
+            let active = cleaningPanel.active
+            cleaningPanel.hide()
+            if let error {
+                desktop.notice(active ? "Keyboard resumed early. " + error : error, error: true)
+            } else if active { desktop.notice("Keyboard resumed") }
+        }
         keys.intercept = { [weak self] shortcut in
             guard let self else { return false }
             return historyPanel.handle(key: shortcut.key, modifiers: shortcut.modifiers)
@@ -429,7 +452,7 @@ struct CapeshiftApp: App {
                     audio.rememberMouse(value.commandIDs)
                 },
                 journal: { [store] in try store.save($0, as: "mouse-recovery") },
-                recording: { [weak self] in self?.keys.recording != nil || self?.remapper.recording == true },
+                recording: { [weak self] in self?.keys.recording != nil || self?.remapper.recording == true || self?.monitor.cleaning == true },
                 command: { [weak self] id in
                     guard let self, !keys.disabled.contains(id) else { return }
                     guard let item = keys.target(id), keys.canAssignToMouse(item) else {
@@ -498,7 +521,14 @@ struct CapeshiftApp: App {
         let openedAtLogin = NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         startBrowsers()
-        desktop.open = { [weak self] id in self?.trigger(id) }
+        desktop.open = { [weak self] id in
+            guard let self else { return }
+            if monitor.cleaning && id == "system.lock" {
+                desktop.notice("Resume the keyboard before locking the screen.", error: true)
+                return
+            }
+            trigger(id, fromMenu: true)
+        }
         desktop.menuKey = { [weak self] id in
             guard let self else { return nil }
             return id == settings.id ? (",", .command) : keys.menuKey(id)
@@ -607,6 +637,7 @@ struct CapeshiftApp: App {
             self?.sync.changed()
         }
         paster = SnippetPaster(watcher: watcher) { [weak self] in self?.desktop.notice($0, error: $1) }
+        paster.cleaning = { [weak monitor] in monitor?.cleaning == true }
         expander = Expander(monitor: monitor) { [weak self] in try self?.library.setEnabled($0) }
         expander.onMatch = { [weak self] keyword in
             guard let self, let paster, let expander else { return }
@@ -716,6 +747,26 @@ struct CapeshiftApp: App {
         expander.excluded = Set(library.preferences.excluded)
     }
 
+    private func presentCleaning(_ context: Invocation) async throws {
+        guard !launcher.disabled.contains(cleanKeyboard.id) else { return }
+        if monitor.cleaning { cleaningPanel.show(on: context.display); return }
+        var duration = cleaningDuration
+        if duration == .ask {
+            let choices = CleaningDuration.allCases.filter { $0 != .ask }
+            guard let index = await cleaningPanel.choose(
+                choices.map(\.label), selected: choices.firstIndex(of: .minute) ?? 0, on: context.display)
+            else { throw CancellationError() }
+            duration = choices[index]
+        }
+        guard keys.recording == nil, !remapper.recording, !paster.busy else {
+            throw Failure.message("Finish recording or pasting before cleaning the keyboard.")
+        }
+        try monitor.clean(duration)
+        keys.cleaning = true
+        desktop.resumeKeyboard = cleaningPanel.resume
+        cleaningPanel.show(on: context.display)
+    }
+
     private func presentProcesses(_ context: Invocation, port: Int? = nil) {
         guard !launcher.disabled.contains(processManager.id) else { return }
         processPanel.show(context, ports: port != nil, port: port) { [weak self] in self?.desktop.notice($0) }
@@ -775,7 +826,10 @@ struct CapeshiftApp: App {
         if let text = try selectedText(in: pid) { return text }
         // Some apps, such as browsers, may only give the selection as a copy.
         guard canPaste(into: context) else { return nil }
-        return try await watcher.copiedText { try sendCopy() }
+        return try await watcher.copiedText { [monitor] in
+            guard !monitor.cleaning else { throw CancellationError() }
+            try sendCopy()
+        }
     }
 
     private func presentHistory(_ context: Invocation, deleting: Bool = false) async {
@@ -802,7 +856,7 @@ struct CapeshiftApp: App {
 
     private func paste(_ context: Invocation) {
         var unsent: (message: String, error: Bool)?
-        if canPaste(into: context) {
+        if !monitor.cleaning, canPaste(into: context) {
             do { try sendPaste() } catch { unsent = unsentPaste(error) }
         } else {
             unsent = unsentPaste()
@@ -816,6 +870,7 @@ struct CapeshiftApp: App {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        monitor.resumeKeyboard()
         audio.microphone.stop()
         guard let mouse else { return .terminateNow }
         mouse.terminate { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
@@ -941,6 +996,10 @@ struct CapeshiftApp: App {
             case .keyboard:
                 RemapSettings(remapper, keys: keys)
                 LayerSettings(layer)
+                CleaningSettings(self?.cleaningDuration ?? .ask) { [weak self] duration in
+                    try store.save(duration, as: "keyboard-cleaning")
+                    self?.cleaningDuration = duration
+                }
             case .general, .appearance: EmptyView()
             }
         }
@@ -1041,7 +1100,8 @@ struct CapeshiftApp: App {
         palette.refresh(warning: shortcutWarning)
     }
 
-    private func trigger(_ id: String) {
+    private func trigger(_ id: String, fromMenu: Bool = false) {
+        guard fromMenu || !monitor.cleaning else { return }
         guard let item = keys.target(id) ?? global.first(where: { $0.id == id }).map({ Candidate($0) }) else {
             return
         }

@@ -4,6 +4,8 @@ This document describes the module boundaries, behavior, and sync format of the 
 
 See [Mouse settings](MOUSE.md) for the MX Master 4 design, migration and validation status.
 
+See [Clean Keyboard](KEYBOARD-CLEANING.md) for the timed keyboard pause and recovery behavior.
+
 See [Audio switching and microphone controls](AUDIO.md) for audio switching, implementation status and planned extensions.
 
 See [Process Manager](PROCESSES.md) for direct port lookup, process list and lsof inspector.
@@ -90,7 +92,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 - An app's key launches the app or brings it to the front, or hides it if it is already frontmost. Turned-off items appear in neither the palette nor the hotkeys, but keep their key assignments.
 - Keys for apps missing from the index and for deleted Apple shortcuts stay reserved. Non-exclusive registrations by other apps can't always be detected.
-- The F18 layer, key remapping, and automatic expansion share one `CGEventTap`. F18 is checked first.
+- Clean Keyboard, the F18 layer, key remapping, and automatic expansion share one `CGEventTap`. While cleaning, the tap filters keyboard events before F18 and passes pointer events through.
 - Releasing F18 within 250 ms opens the palette; holding it longer shows the list of shortcuts. S captures an area and T recognizes text. Other keys pass through and cancel the tap.
 - Key remapping is limited to tapping a modifier key on its own (under 500 ms) and to combinations whose modifiers match exactly. Events with no left/right information are treated as left. Events sent by Capeshift are not remapped again.
 - If monitoring times out 3 times within 10 seconds, it stops and doesn't resume until it is turned on again in Keyboard settings.
@@ -220,6 +222,7 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `audio.json`, `audio-bindings.json` | Audio preferences, linked devices and device labels | Local only |
 | `snippets.json` | Snippets, excluded apps, whether automatic expansion is on | Optional, except the on/off state |
 | `quicklinks.json` | Links | Optional |
+| `keyboard-cleaning.json` | Default duration for Clean Keyboard | No |
 | `remaps.json` | Key remapping rules and whether remapping is on | Optional, except the on/off state |
 | `browsers.json` | Rules, where links open, chooser items, profiles | Optional, except the profile list and photos |
 | `disabled.json` | Turned-off apps and commands | Optional for Color Picker formats only |

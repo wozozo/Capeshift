@@ -3573,6 +3573,43 @@ final class CapeshiftTests: XCTestCase {
         for front in ["own", "secret", nil] { XCTAssertFalse(allowed(front)) }
     }
 
+    func testKeyboardCleaning() {
+        var filter = CleaningFilter()
+        var now = 1.0
+        func consume(_ kind: KeyInput.Kind, _ key: Int, _ modifiers: ModifierKeys = [], repeatKey: Bool = false) -> Bool {
+            filter.consume(KeyInput(kind: kind, key: key, modifiers: modifiers, repeating: repeatKey, time: 0), now: now)
+        }
+        filter.start(seconds: 15, now: now)
+        XCTAssertFalse(consume(.pointer, 0))
+        XCTAssertTrue(consume(.down, kVK_F18))
+        XCTAssertTrue(consume(.down, kVK_ANSI_U, [.leftControl, .leftShift]))
+        XCTAssertTrue(consume(.up, kVK_ANSI_U))
+        XCTAssertEqual(filter.deadline, 16)
+        XCTAssertTrue(consume(.modifier, kVK_RightControl, .rightControl))
+        XCTAssertTrue(consume(.down, kVK_ANSI_U, .rightControl))
+        XCTAssertNil(filter.deadline)
+        XCTAssertTrue(consume(.up, kVK_ANSI_U))
+        XCTAssertTrue(consume(.modifier, kVK_RightControl))
+        XCTAssertTrue(consume(.down, kVK_F18, repeatKey: true))
+        XCTAssertTrue(consume(.up, kVK_F18))
+        XCTAssertFalse(filter.draining)
+
+        for click in [true, false] {
+            filter.start(seconds: 30, now: now)
+            XCTAssertTrue(consume(.down, kVK_ANSI_A))
+            if click { filter.stop(now: now) } else { now += 30 }
+            XCTAssertFalse(consume(.down, kVK_ANSI_B))
+            XCTAssertNil(filter.deadline)
+            for _ in 0..<3 {
+                now += 4
+                XCTAssertTrue(consume(.down, kVK_ANSI_A, repeatKey: true))
+                XCTAssertEqual(filter.drainUntil, now + 5)
+            }
+            XCTAssertFalse(consume(.down, kVK_ANSI_A))
+            XCTAssertFalse(consume(.up, kVK_ANSI_A))
+        }
+    }
+
     func testLayerChordsAndReleaseOrder() {
         var window = TimeoutWindow()
         XCTAssertEqual([0, 7, 11, 12].map { window.shouldRetry(at: $0) }, [true, true, true, false])

@@ -27,7 +27,9 @@ private struct KeyConfiguration {
     // so held typing is discarded instead of reaching it.
     var focusRevision = 0
 
-    var needed: Bool { layer != nil || !rules.isEmpty || recording || keywords != nil }
+    var cleaning: CleaningRequest?
+
+    var needed: Bool { cleaning != nil || layer != nil || !rules.isEmpty || recording || keywords != nil }
 }
 
 // The event tap and its state live exclusively on a dedicated run loop.
@@ -38,6 +40,7 @@ private final class KeyWorker: Thread {
         let recorded: (Recorded) -> Void
         let match: ((UUID, String)) -> Void
         let discarded: () -> Void
+        let cleaning: ((UUID, CleaningUpdate)) -> Void
         let failure: () -> Void
     }
 
@@ -63,8 +66,15 @@ private final class KeyWorker: Thread {
     private var timeouts = TimeoutWindow()
     private var port: CFMachPort?
     private var finishing = false
+    private var request: CleaningRequest?
+    private var lastRequest: UUID?
+    private var cleaning = CleaningFilter()
+    private var cleaningTimer: Timer?
+    private var watchdog: DispatchSourceTimer?
+    private var heartbeat: TimeInterval = 0
 
     init(_ configuration: KeyConfiguration, output: Output) {
+        request = configuration.cleaning
         layerRevision = configuration.layerRevision
         keywordRevision = configuration.keywordRevision
         focusRevision = configuration.focusRevision
@@ -122,7 +132,7 @@ private final class KeyWorker: Thread {
     }
 
     // A swallowed key's release must not reach other apps either.
-    private var draining: Bool { pipeline.draining || gate.swallowing }
+    private var draining: Bool { pipeline.draining || gate.swallowing || cleaning.draining }
 
     override func main() {
         defer { close() }
@@ -146,6 +156,8 @@ private final class KeyWorker: Thread {
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
         CGEvent.tapEnable(tap: tap, enable: true)
+        if let request { arm(request) }
+        defer { cleaningTimer?.invalidate(); watchdog?.cancel() }
         while !isCancelled {
             autoreleasepool { _ = CFRunLoopRunInMode(.defaultMode, 1, false) }
         }
@@ -154,15 +166,98 @@ private final class KeyWorker: Thread {
         port = nil
     }
 
+    private func arm(_ next: CleaningRequest) {
+        guard next.id != lastRequest, let port else { return }
+        lastRequest = next.id
+        request = next
+        cleaningTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.checkCleaning()
+        }
+        let watch = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        lock.withLock { heartbeat = ProcessInfo.processInfo.systemUptime }
+        watch.schedule(deadline: .now() + 1, repeating: 1)
+        watch.setEventHandler { [weak self] in
+            guard let self else { return }
+            let stalled = lock.withLock {
+                self.heartbeat > 0 && ProcessInfo.processInfo.systemUptime - self.heartbeat > 2
+            }
+            if stalled {
+                CGEvent.tapEnable(tap: port, enable: false)
+                cancel()
+                output.failure()
+            }
+        }
+        watchdog = watch
+        watch.resume()
+    }
+
+    private func coversKeyboard() -> Bool {
+        var count: UInt32 = 0
+        guard CGGetEventTapList(0, nil, &count) == .success, count > 0 else { return false }
+        var taps = Array(repeating: CGEventTapInformation(), count: Int(count))
+        guard CGGetEventTapList(count, &taps, &count) == .success else { return false }
+        let keys: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
+        let mask = keys.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        return taps.contains {
+            $0.tappingProcess == getpid() && $0.enabled && $0.tapPoint == .cgSessionEventTap
+                && $0.options == .defaultTap && $0.eventsOfInterest & mask == mask
+        }
+    }
+
+    private func checkCleaning() {
+        guard let request else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.withLock { heartbeat = now }
+        guard let port, CGEvent.tapIsEnabled(tap: port), AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
+            return resume("Keyboard monitoring unavailable. Check Accessibility and Secure Input.")
+        }
+        if let deadline = cleaning.deadline {
+            if now >= deadline { resume() }
+            return
+        }
+        guard now - request.requested < 3 else { return resume("Release all keys and try again.") }
+        guard !(0..<128).contains(where: {
+            $0 != kVK_CapsLock && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0))
+        }) else { return }
+        guard coversKeyboard() else { return resume("Couldn’t monitor all keyboard events.") }
+        discard()
+        gate = ExpansionGate(gate.keywords)
+        release(pipeline.reset(), via: nil)
+        hideHint()
+        cleaning.start(seconds: request.duration.rawValue, now: now)
+        if let deadline = cleaning.deadline { output.cleaning((request.id, .started(deadline))) }
+    }
+
+    func resume(_ error: String? = nil) {
+        guard let request else { return }
+        self.request = nil
+        cleaning.stop(now: ProcessInfo.processInfo.systemUptime)
+        cleaningTimer?.invalidate()
+        cleaningTimer = nil
+        lock.withLock { heartbeat = 0 }
+        watchdog?.cancel()
+        watchdog = nil
+        output.cleaning((request.id, .ended(error)))
+    }
+
     // Stops now, or once consumed keys are released. A release can be missed, so the wait is bounded.
     @objc func finish() {
         adoptPending(via: nil)
         flush(via: nil)
         finishing = true
         if draining {
-            Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.cancel() }
+            finishAfterDrain(in: 5)
         } else {
             cancel()
+        }
+    }
+
+    private func finishAfterDrain(in delay: TimeInterval) {
+        Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            let remaining = cleaning.drainUntil - ProcessInfo.processInfo.systemUptime
+            if cleaning.draining, remaining > 0 { finishAfterDrain(in: remaining) }
+            else { cancel() }
         }
     }
 
@@ -257,6 +352,9 @@ private final class KeyWorker: Thread {
             defer { pending = nil }
             return pending
         }) else { return }
+        if let next = next.cleaning {
+            if next.id != lastRequest { arm(next) }
+        } else { resume() }
         if next.focusRevision != focusRevision {
             focusRevision = next.focusRevision
             discard()
@@ -288,6 +386,7 @@ private final class KeyWorker: Thread {
             return original
         }
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            resume("Keyboard monitoring was interrupted.")
             clear()
             if type == .tapDisabledByTimeout, timeouts.shouldRetry(at: ProcessInfo.processInfo.systemUptime),
                 let port
@@ -313,6 +412,13 @@ private final class KeyWorker: Thread {
             kind: kind, key: Int(event.getIntegerValueField(.keyboardEventKeycode)),
             modifiers: ModifierKeys(event.flags),
             repeating: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, time: event.timestamp)
+        if cleaning.deadline != nil || cleaning.draining {
+            let active = cleaning.deadline != nil
+            let consumed = cleaning.consume(input, now: ProcessInfo.processInfo.systemUptime)
+            if active && cleaning.deadline == nil { resume() }
+            if consumed { return nil }
+            if cleaning.deadline != nil { return original }
+        }
         let effect = pipeline.handle(input)
         release(pipeline.takeStale(), via: proxy)
         let holding = pipeline.layer?.holding == true
@@ -476,21 +582,49 @@ private func keyEvent(_ stroke: KeyStroke, down: Bool, like original: CGEvent? =
     private var configuration = KeyConfiguration() { didSet { refresh() } }
     private var generation = UUID()
     private var worker: KeyWorker?
-    private var observers = [NSObjectProtocol]()
+    private var observers = [(NotificationCenter, NSObjectProtocol)]()
+
+    public var cleaning: Bool { configuration.cleaning != nil }
+    public var cleaningStarted: (TimeInterval) -> Void = { _ in }
+    public var cleaningEnded: (String?) -> Void = { _ in }
+
+    public func clean(_ duration: CleaningDuration) throws {
+        guard !cleaning, duration != .ask else { return }
+        guard Self.isTrusted(prompt: true) else { throw Failure.accessibility }
+        guard !IsSecureEventInputEnabled() else {
+            throw Failure.message("Leave Secure Input before cleaning the keyboard.")
+        }
+        configuration.cleaning = CleaningRequest(duration: duration)
+    }
+
+    public func resumeKeyboard() {
+        guard cleaning, let worker else { return }
+        _ = worker.submit({ worker.resume() }, abandon: {})
+    }
+
+    private func interruptCleaning() {
+        guard cleaning, let worker else { return }
+        _ = worker.submit({ worker.resume("Keyboard cleaning interrupted.") }, abandon: {})
+    }
 
     public init() {
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            observers.append(
-                NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) {
-                    [weak self] _ in
-                    MainActor.assumeIsolated { self?.clear() }
-                })
+        func observe(_ center: NotificationCenter, _ name: Notification.Name) {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.interruptCleaning()
+                    if name != NSApplication.didChangeScreenParametersNotification { self?.clear() }
+                }
+            }
+            observers.append((center, token))
         }
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification)
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidResignActiveNotification)
+        observe(.default, NSApplication.didChangeScreenParametersNotification)
     }
 
     deinit {
         worker?.stop()
-        for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        for (center, observer) in observers { center.removeObserver(observer) }
     }
 
     static func isTrusted(prompt: Bool) -> Bool {
@@ -591,13 +725,24 @@ private func keyEvent(_ stroke: KeyStroke, down: Bool, like original: CGEvent? =
                 recorded: deliver { $0.onRecorded($1) }, match: deliver { $0.onMatch($1.0, $1.1) },
                 // Comes from a worker that is finishing, so it isn't tied to the current one.
                 discarded: { [weak self] in DispatchQueue.main.async { self?.onDiscard() } },
+                cleaning: deliver { monitor, update in
+                    guard monitor.configuration.cleaning?.id == update.0 else { return }
+                    switch update.1 {
+                    case .started(let deadline): monitor.cleaningStarted(deadline)
+                    case .ended(let error):
+                        monitor.configuration.cleaning = nil
+                        monitor.cleaningEnded(error)
+                    }
+                },
                 failure: { failed(()) }))
         worker = next
         next.start()
     }
 
     private func fail() {
+        let interrupted = cleaning
         configuration = KeyConfiguration()
+        if interrupted { cleaningEnded("Keyboard monitoring failed. Check Accessibility access.") }
         for handler in failureHandlers { handler() }
     }
 }

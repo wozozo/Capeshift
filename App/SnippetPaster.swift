@@ -33,7 +33,8 @@ func unsentPaste(_ error: Error? = nil) -> (message: String, error: Bool) {
     private let watcher: ClipboardWatcher
     private let notice: (String, _ error: Bool) -> Void
     /// Set while a paste or expansion is in progress. Another one meanwhile is ignored.
-    private var busy = false
+    private(set) var busy = false
+    var cleaning: () -> Bool = { false }
 
     init(watcher: ClipboardWatcher, notice: @escaping (String, _ error: Bool) -> Void) {
         self.watcher = watcher
@@ -60,7 +61,7 @@ func unsentPaste(_ error: Error? = nil) -> (message: String, error: Bool) {
         defer { busy = false }
         do {
             let (text, trailing) = try await resolve()
-            guard canPaste(into: context) else {
+            guard !cleaning(), canPaste(into: context) else {
                 try await write(text)
                 let reason = unsentPaste()
                 return notice(reason.message, reason.error)
@@ -82,7 +83,7 @@ func unsentPaste(_ error: Error? = nil) -> (message: String, error: Bool) {
 
     /// Replaces the typed keyword with the snippet. Ends the expander's hold exactly once on every path.
     func expand(_ keyword: String, _ snippet: Snippet?, with expander: Expander) async {
-        guard !busy, let snippet, expander.ready else { return expander.end(.replay) }
+        guard !busy, !cleaning(), let snippet, expander.ready else { return expander.end(.replay) }
         busy = true
         defer { busy = false }
         let start = ContinuousClock.now

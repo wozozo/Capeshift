@@ -156,6 +156,11 @@ public struct Shortcut: Codable, Equatable {
     private var handler: EventHandlerRef?
     /// Lets a visible panel use its own keys before a global shortcut runs.
     public var intercept: (Shortcut) -> Bool = { _ in false }
+    public var cleaning = false {
+        didSet {
+            if cleaning, pressedToken != nil { resetHoldKey(); holdChanged(false) }
+        }
+    }
     public var reservedBy: (Shortcut) -> String? = { _ in nil }
     public var holdID: String?
     public var holdChanged: (Bool) -> Void = { _ in }
@@ -178,7 +183,7 @@ public struct Shortcut: Codable, Equatable {
     }
 
     private func receive(_ token: UInt32, down: Bool) {
-        guard let id = ids[token] else { return }
+        guard !cleaning, let id = ids[token] else { return }
         guard id == holdID else {
             if down { pressed(id) }
             return
@@ -503,6 +508,9 @@ public struct Shortcut: Codable, Equatable {
     }
 
     func record(_ id: String) {
+        guard !cleaning else {
+            return showError(Failure.message("Resume the keyboard before recording."), for: id)
+        }
         let previous = recording
         stopRecording()
         guard previous != id, lookup[id] != nil, isEnabled(id) else { return }

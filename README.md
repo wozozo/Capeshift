@@ -15,6 +15,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 - **[Color Picker](COLORS.md)** lets you click a screen pixel to copy HEX, RGB, HSL or Display P3. Assign shortcuts for each format in **Settings → Color Picker**. Clipboard History shows a swatch beside the copied value when recording is enabled.
 - **Windows**: halves, quarters, thirds, two thirds, maximize, and moving between displays
 - **Mouse**: customize an MX Master 4 on a Logi Bolt USB receiver. Assign buttons per app, run Capeshift commands, tune both scroll wheels and adjust SmartShift, hardware DPI, sensitivity and pointer acceleration.
+- **[Clean Keyboard](KEYBOARD-CLEANING.md)** pauses typing for 15 seconds to 5 minutes. Click **Resume Keyboard** on the countdown or in the menu bar, or press ⌃U. Choose a default duration in **Settings → Keyboard**. Requires Accessibility. Fn, media keys and Touch ID may still work.
 - **Typing**: key remapping, snippets with automatic expansion, and clipboard history
 - **Translation and summaries**: translate or summarize the text you selected in any app, then copy the result or put it in place of the original (needs an OpenCode Go API key)
 - **AI commands**: write your own prompts and run them on the selected text or the open page, each with the model and reasoning you choose (needs an OpenCode Go API key)
@@ -96,7 +97,7 @@ Searching and opening apps need no permissions. Capeshift asks for the others wh
 |---|---|
 | Screen Recording | Capture and text recognition |
 | Input Monitoring | Access to the mouse receiver if required by macOS |
-| Accessibility | Mouse assignments, arranging windows, pasting, reading the selected text, snippet expansion, key remapping, screen lock, and media playback |
+| Accessibility | Mouse assignments, arranging windows, pasting, reading the selected text, snippet expansion, key remapping, Clean Keyboard, screen lock, and media playback |
 | Automation | Switching appearance, restarting, emptying the Trash, and similar actions |
 | Calendars | Showing events and joining meetings |
 

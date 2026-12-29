@@ -108,6 +108,7 @@ public struct RemapPreferences: Codable, Equatable {
 
     func record(_ done: @escaping (Recorded) -> Void) {
         error = nil
+        guard !monitor.cleaning else { error = "Resume the keyboard before recording."; return }
         guard KeyMonitor.isTrusted(prompt: true) else {
             error = "Allow Accessibility access, then record the key again."
             return
