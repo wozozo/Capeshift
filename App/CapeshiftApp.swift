@@ -884,7 +884,7 @@ struct CapeshiftApp: App {
         [
             [Descriptor(summon.id, "Open Capeshift", summon.symbol)],
             global.filter { command in workflows.contains { $0.0.id == command.id } },
-            [browse, searchSnippets, chat, translate, summarize, summarizePage, summarizeVideo],
+            [browse, searchSnippets, chat],
             global.filter { $0.group != nil },
             [Descriptor(settings.id, "Settings…", "gearshape")],
         ]

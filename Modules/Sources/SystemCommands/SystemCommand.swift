@@ -54,9 +54,17 @@ enum SystemCommand: String, CaseIterable {
         }
     }
 
+    private var group: String {
+        switch self {
+        case .mute, .volumeUp, .volumeDown, .volume0, .volume25, .volume50, .volume75, .volume100,
+            .playPause, .nextTrack, .previousTrack: "Audio"
+        default: "System"
+        }
+    }
+
     private var startsSection: Bool {
         switch self {
-        case .mute, .playPause, .openTrash, .hideOthers: true
+        case .missionControl, .playPause, .openTrash, .hideOthers: true
         default: false
         }
     }
@@ -66,7 +74,7 @@ enum SystemCommand: String, CaseIterable {
         confirm: (message: String, action: String)? = nil
     ) -> Descriptor {
         Descriptor(
-            "system." + rawValue, title, symbol, aliases: aliases, completion: completion, group: "System",
+            "system." + rawValue, title, symbol, aliases: aliases, completion: completion, group: group,
             startsSection: startsSection,
             confirmation: confirm.map { Confirmation(message: $0.message, action: $0.action) })
     }
