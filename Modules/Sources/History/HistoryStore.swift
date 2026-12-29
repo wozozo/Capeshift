@@ -59,8 +59,7 @@ public actor HistoryStore {
             let text = row.text(1)
             return ClipboardEntry(
                 id: row.int(0),
-                title: text.map { $0.components(separatedBy: .newlines).joined(separator: " ") }
-                    ?? "Image \(row.int(2))×\(row.int(3))",
+                title: text ?? "Image \(row.int(2))×\(row.int(3))",
                 isImage: text == nil, source: row.text(4),
                 date: Date(timeIntervalSince1970: row.double(5)))
         }

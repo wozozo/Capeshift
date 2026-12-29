@@ -222,7 +222,7 @@ Each feature's settings are saved atomically as JSON in `~/Library/Application S
 | `quicklinks.json` | Links | Optional |
 | `remaps.json` | Key remapping rules and whether remapping is on | Optional, except the on/off state |
 | `browsers.json` | Rules, where links open, chooser items, profiles | Optional, except the profile list and photos |
-| `disabled.json` | Turned-off apps and commands | No |
+| `disabled.json` | Turned-off apps and commands | Optional for Color Picker formats only |
 | `mouse.json` | Paired MX Master 4, enabled state, button profiles, scrolling and device settings | No |
 | `mouse-recovery.json` | Original, pending and last verified hardware values for recovery | No |
 | `mouse-setup.json` | Optional local assignment preset for review | No |
@@ -296,6 +296,7 @@ Each device file holds one copy of the latest version of all settings. UUIDs are
 
 - All items are validated before anything is applied. Invalid content and content from future versions is neither applied nor overwritten. Applying waits while something is being edited or a key is being recorded.
 - Recovery data is saved first, then all items are applied together. If that fails, the changes are rolled back; if it is interrupted, the previous settings are restored at the next startup.
+- The optional `colorPicker` section contains only disabled format IDs. An empty list enables every format. Preserve all other local disabled IDs. Shortcut assignments travel with Shortcuts. Update every Mac before enabling this section because older versions cannot read it.
 - Shortcuts identify apps by Bundle ID, and each Mac resolves them to paths with its own index. Apps that aren't installed and unsupported commands are kept pending and not removed from the shared settings. Apps are never launched from a path in the synced data.
 - Keys are matched by physical position first. Older versions can't read keys that include the arrow keys, Return, or Delete, so update every Mac before assigning them.
 - The keys of AI commands are part of the shortcuts, as `command:ai.<UUID>`, and don't depend on whether the command is on this Mac. If a Mac syncs shortcuts but not AI commands, their keys are listed as unavailable there. Versions without AI commands keep these keys as reserved.

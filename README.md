@@ -12,6 +12,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 
 - **Search and launch**: find apps and commands, search the web, calculate, convert units and currencies, open saved links (Quicklinks), and run shortcuts from the Shortcuts app
 - **Capture**: capture an area, join a scrolling area into one tall image, copy text from the screen, and annotate with arrows, text, mosaic, or blackout
+- **[Color Picker](COLORS.md)** lets you click a screen pixel to copy HEX, RGB, HSL or Display P3. Assign shortcuts for each format in **Settings → Color Picker**. Clipboard History shows a swatch beside the copied value when recording is enabled.
 - **Windows**: halves, quarters, thirds, two thirds, maximize, and moving between displays
 - **Mouse**: customize an MX Master 4 on a Logi Bolt USB receiver. Assign buttons per app, run Capeshift commands, tune both scroll wheels and adjust SmartShift, hardware DPI, sensitivity and pointer acceleration.
 - **Typing**: key remapping, snippets with automatic expansion, and clipboard history
@@ -50,6 +51,7 @@ The palette opens when you start the app. After that, press **⌥ Space** or use
 |---|---|
 | `ss` | Capture an area and draw on it, or capture it while you scroll |
 | `ocr` | Copy text from the screen |
+| `pick color` | Click to copy HEX, or choose a format first with a search such as `pick color rgb`. Esc cancels. |
 | `left` | Move the window to the left half |
 | `12*(3+4)`, `72f to c`, `100 usd to jpy` | Calculate or convert; Return copies the result |
 | `g query` | Search Google |

@@ -799,9 +799,9 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertNil(watcher.check(front: nil))
         board.setString("late", forType: .string)
         XCTAssertEqual(watcher.check(front: nil)?.payload, .text("late"))
-        put([text: "latest"])
+        try Clipboard.copy("#FF6363" as NSString, to: board)
         await watcher.poll()
-        XCTAssertEqual(received, [.text("latest")])
+        XCTAssertEqual(received, [.text("#FF6363")])
         // Nothing is read while macOS would ask or refuse, and that copy isn’t read later either.
         blocked = true
         put([text: "blocked"])
@@ -871,6 +871,7 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(items[1].title, "Image 1240×680")
         XCTAssertEqual(items[2].title.count, 200)
         XCTAssertFalse(items[2].title.contains("\n"))
+        XCTAssertFalse(items[2].isSingleLine)
         for (query, count) in [("%_g", 1), ("%g", 0), ("がぞう", 1), ("image", 0)] {
             let found = try await store.search(query)
             XCTAssertEqual(found.count, count, query)
@@ -1327,6 +1328,31 @@ final class CapeshiftTests: XCTestCase {
         model.accept()
         for _ in 0..<1000 where results.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
         XCTAssertEqual(results, ["stopped"])
+    }
+
+    @MainActor func testColorPicker() throws {
+        let coral = NSColor(srgbRed: 1, green: 99 / 255, blue: 99 / 255, alpha: 1)
+        let formats = PickFormat.allCases
+        let values = try formats.map { try $0.string(coral) }
+        XCTAssertEqual(values, [
+            "#FF6363", "#ff6363", "FF6363", "rgb(255, 99, 99)", "hsl(0, 100%, 69.41%)",
+            "color(display-p3 0.9283 0.4287 0.4096)",
+        ])
+        for value in values {
+            let color = try XCTUnwrap(clipboardColor(value), value)
+            let rgb = try XCTUnwrap(NSColor(color).usingColorSpace(.sRGB))
+            XCTAssertEqual(try PickFormat.hex.string(rgb), "#FF6363", value)
+        }
+        let red = NSColor(displayP3Red: 1, green: 0, blue: 0, alpha: 1)
+        XCTAssertEqual(try PickFormat.p3.string(red), "color(display-p3 1 0 0)")
+        XCTAssertEqual(try PickFormat.hex.string(red), "#FF0000")
+        XCTAssertEqual(try PickFormat.hex.string(.black), "#000000")
+        XCTAssertEqual(try PickFormat.hsl.string(.white), "hsl(0, 0%, 100%)")
+        XCTAssertNotNil(clipboardColor("123456"))
+        for text in ["#ff00", "x#FF6363", "rgb(256, 0, 1)", "hsl(0, 101%, 0%)", "color(display-p3 1.1 0 0)",
+                     "#FF6363\n", String(repeating: "0", count: 200)] {
+            XCTAssertNil(clipboardColor(text), text)
+        }
     }
 
     @MainActor func testSystemCommands() async throws {
@@ -3747,18 +3773,23 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(try toggled.assign(["two": shortcut]).skipped, ["two: Turned off in Settings."])
         // Another owner takes the key while the item is off.
         try bulk.change("two", free)
-        try toggled.setEnabled(["one"], true)
-        XCTAssertTrue(toggled.isEnabled("one"))
-        XCTAssertNotNil(toggled.message(for: "one"))
-        XCTAssertTrue(toggled.hasConflict)
-        try toggled.setEnabled(["one"], false)
-        XCTAssertFalse(toggled.hasConflict)
+        for synced in [false, true] {
+            if synced { try toggled.replaceBindings(nil, disabled: ["two"]) {} }
+            else { try toggled.setEnabled(["one"], true) }
+            XCTAssertTrue(toggled.isEnabled("one"))
+            XCTAssertNotNil(toggled.message(for: "one"))
+            XCTAssertTrue(toggled.hasConflict)
+            try toggled.setEnabled(["one"], false)
+            XCTAssertFalse(toggled.hasConflict)
+        }
         try bulk.change("two", nil)
         // Keys from another Mac are saved but stay silent.
         try toggled.replaceBindings(["two": free, "palette.open": spare]) {}
         XCTAssertNil(toggled.label("two"))
         XCTAssertEqual(toggled.savedLabel("two"), free.label)
-        try toggled.setEnabled(["two"], true)
+        XCTAssertThrowsError(try toggled.replaceBindings(nil, disabled: ["one"]) { throw Failure.invalid })
+        XCTAssertNil(toggled.label("two"))
+        try toggled.replaceBindings(nil, disabled: ["one"]) {}
         XCTAssertEqual(toggled.label("two"), free.label)
         try toggled.setEnabled(["two"], false)
         try toggled.change("two", nil)
@@ -4153,6 +4184,9 @@ final class CapeshiftTests: XCTestCase {
         XCTAssertEqual(
             SettingsPage.matches("magnet"), [SettingsMatch(page: .windows, setting: "Assign Magnet Shortcuts")])
         XCTAssertEqual(SettingsPage.matches("linked devices").map(\.page), [.audio])
+        for query in ["スポイト", "Color Picker", "Display P3"] {
+            XCTAssertEqual(SettingsPage.matches(query).map(\.page), [.colorPicker])
+        }
         XCTAssertTrue(SettingsPage.matches("  ").isEmpty)
         XCTAssertEqual(
             SettingsPage.matches("summarize").map(\.page), [.assistant])
@@ -4523,6 +4557,15 @@ final class CapeshiftTests: XCTestCase {
         try await check(one)
         XCTAssertEqual(try latest().search?.engine, "google")
         XCTAssertEqual(try latest().features[.snippets], theirs)
+
+        let picker = try SyncValue(PickerSettings(disabled: ["color.pick.rgb", "system.lock"]))
+        one.profile.features[.colorPicker] = picker
+        one.sync.select(.colorPicker, true)
+        try await check(one)
+        let saved = try XCTUnwrap(latest().features[.colorPicker])
+        XCTAssertEqual(try saved.decode(PickerSettings.self).applying(to: ["color.pick", "window.left"]),
+                       ["color.pick.rgb", "window.left"])
+        XCTAssertThrowsError(try SyncValue(["disabled": ["system.lock"]]).decode(PickerSettings.self))
 
         // A folder from the first version works, and gets the new sections once a Mac selects them.
         let old = root.appending(path: "Old"), writer = UUID().uuidString, group = UUID().uuidString

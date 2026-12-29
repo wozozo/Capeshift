@@ -156,7 +156,8 @@ private struct HistoryView: View {
                                 Button { model.selection = entry.id } label: {
                                     PaletteRow(
                                         title: entry.title, symbol: entry.isImage ? "photo" : "doc.text",
-                                        active: entry.id == model.selection)
+                                        active: entry.id == model.selection,
+                                        swatch: entry.isSingleLine && !entry.isImage ? clipboardColor(entry.title) : nil)
                                 }
                                 .buttonStyle(.plain)
                                 .simultaneousGesture(TapGesture(count: 2).onEnded { send(.accept) })
@@ -232,6 +233,7 @@ private struct HistoryView: View {
 private struct HistoryDetail: View {
     private enum Preview {
         case text(String)
+        case color(Color, String)
         case image(CGImage)
         case unavailable
     }
@@ -251,6 +253,11 @@ private struct HistoryDetail: View {
             Group {
                 switch preview {
                 case .text(let text): TextPreview(text: text)
+                case .color(let color, let text):
+                    VStack(spacing: 14) {
+                        ColorSwatch(color: color, radius: 10)
+                        Text(text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    }.padding(18).padding(.bottom, PaletteBar.space)
                 case .image(let image):
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                         .frame(maxWidth: CGFloat(image.width), maxHeight: CGFloat(image.height)).padding(14)
@@ -273,7 +280,9 @@ private struct HistoryDetail: View {
 
     private func read() async -> Preview {
         switch try? await load(entry.id) {
-        case .text(let text): return .text(await Task.detached { displayable(text) }.value)
+        case .text(let text):
+            if let color = clipboardColor(text) { return .color(color, text) }
+            return .text(await Task.detached { displayable(text) }.value)
         case .image(let png, _, _):
             let image = await Task.detached(priority: .userInitiated) { thumbnail(png) }.value
             return image.map { .image($0) } ?? .unavailable

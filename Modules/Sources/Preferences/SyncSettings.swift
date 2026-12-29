@@ -10,6 +10,7 @@ extension SyncProfile.Section {
         case .remaps: "Key remapping"
         case .browsers: "Browser rules"
         case .assistant: "AI commands and models"
+        case .colorPicker: "Color Picker"
         }
     }
 }

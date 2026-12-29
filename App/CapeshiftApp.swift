@@ -71,6 +71,7 @@ struct CapeshiftApp: App {
     private let overlay = OverlayController()
     private let windows = WindowLayout()
     private let system = SystemCommands()
+    private let sampler = ColorSampler()
     private let audio = AudioDevices()
     private let processPanel = ProcessPanel<ProcessSnapshot>()
     private let confirmation = ConfirmationPanel()
@@ -303,13 +304,20 @@ struct CapeshiftApp: App {
             guard let self else { throw CancellationError() }
             return try await self.recognizeText(value, context)
         }
+        let colors = PickFormat.allCases.map { format in
+            Action(format.info) { [weak self] _, context in
+                guard let self else { throw CancellationError() }
+                try await self.pickColor(format, context)
+                return .none
+            }
+        }
         runtime = Runtime(
             [
                 show, configure, browse, snippets, chat, translation, summary, pageSummary, videoSummary, customCommand,
                 camera.action, camera.choiceAction, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
                 openQuicklink, runAppleShortcut, manager, lookup,
-            ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions + audio.actions, workflows: workflows
+            ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions + audio.actions + colors, workflows: workflows
         ) {
             await MainActor.run { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
         }
@@ -362,9 +370,11 @@ struct CapeshiftApp: App {
                 self?.audio.remember(Set($0.keys))
                 self?.sync.changed()
             },
-            saveDisabled: { [store, launcher] in
-                try store.save($0, as: "disabled")
-                launcher.disabled = $0
+            saveDisabled: { [weak self, store, launcher] next in
+                try store.save(next, as: "disabled")
+                let changed = PickerSettings(disabled: launcher.disabled) != PickerSettings(disabled: next)
+                launcher.disabled = next
+                if changed { self?.sync.changed(.colorPicker) }
             }
         ) { [weak self] id in
             self?.trigger(id)
@@ -493,6 +503,7 @@ struct CapeshiftApp: App {
             guard let self else { return nil }
             return id == settings.id ? (",", .command) : keys.menuKey(id)
         }
+        desktop.menuHidden = { [launcher] in launcher.disabled.contains($0) }
         desktop.install(menuSections)
         palette.key = { [weak self] id in self?.keys.label(id) }
         palette.run = { [weak self] item, context in self?.execute(item, context) }
@@ -894,6 +905,19 @@ struct CapeshiftApp: App {
                     deleteEntries: { [weak self] in
                         Task { await self?.presentHistory(Desktop.context(), deleting: true) }
                     })
+            case .colorPicker:
+                Section {
+                    CommandShortcuts(keys, ids: PickFormat.allCases.map(\.rawValue))
+                } header: {
+                    Text("Formats & Shortcuts")
+                } footer: {
+                    Text("Uncheck a format to hide it from the palette and menu bar and disable its shortcut.")
+                }
+                Section {
+                    Button("Open Clipboard Settings…") { self?.configure(page: .clipboard) }
+                } footer: {
+                    Text("Turn on Save Clipboard History to see color swatches beside copied values.")
+                }
             case .snippets:
                 ExpansionSettings(expander)
                 SnippetSettings(
@@ -978,13 +1002,17 @@ struct CapeshiftApp: App {
             }
         }
         let current = SyncedFeatures(
-            snippets: library.preferences, quicklinks: quicklinks.preferences, remaps: remapper.preferences,
+            disabled: keys.disabled, snippets: library.preferences, quicklinks: quicklinks.preferences, remaps: remapper.preferences,
             browsers: browsers.preferences, assistant: assistant.preferences, aiCommands: aiCommands.preferences)
         let features = try SyncedFeatures(profile, over: current)
         let sections = profile.sections
         // Each one updates only after the settings are saved, so a failure leaves all of them unchanged.
         var updates = [(() throws -> Void) throws -> Void]()
-        if sections.contains(.shortcuts) { updates.append { [keys] in try keys!.replaceBindings(bindings, commit: $0) } }
+        let disabled = sections.contains(.colorPicker) ? features.disabled : nil
+        if sections.contains(.shortcuts) || disabled != nil {
+            let incoming = sections.contains(.shortcuts) ? bindings : nil
+            updates.append { [keys] in try keys!.replaceBindings(incoming, disabled: disabled, commit: $0) }
+        }
         if sections.contains(.snippets) { updates.append { [library] in try library!.replace(features.snippets, commit: $0) } }
         if sections.contains(.quicklinks) {
             updates.append { [quicklinks] in try quicklinks!.replace(features.quicklinks, commit: $0) }
@@ -1006,6 +1034,7 @@ struct CapeshiftApp: App {
                 try features.save(sections, to: store)
             }
         }
+        if let disabled { launcher.disabled = disabled }
         if let search { launcher.preferences = search }
         // Only now, because the keys above are replaced last.
         if sections.contains(.assistant) { keys.updateTargets(shortcutTargets) }
@@ -1024,6 +1053,16 @@ struct CapeshiftApp: App {
         answerPanel.hide()
         let target = item.value.kind == .app ? Candidate(toggleApp.info, value: item.value) : item
         execute(target, context)
+    }
+
+    private func pickColor(_ format: PickFormat, _ context: Invocation) async throws {
+        guard !keys.disabled.contains(format.rawValue) else { throw CancellationError() }
+        var invocation = context
+        invocation.clipboardChangeCount = clipboardRevision
+        let text = try await sampler.pick(format)
+        _ = try await writeText.run(.text(text), invocation)
+        desktop.notice("Copied \(text)")
+        await watcher.poll()
     }
 
     private func recognizeText(_ value: Value, _ context: Invocation) async throws -> Value {

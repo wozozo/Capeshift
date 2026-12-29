@@ -398,13 +398,16 @@ struct PaletteRow: View {
     let title: String
     let symbol: String
     let active: Bool
+    var swatch: Color?
     var icon: URL?
     var shortcut: String?
     var detail: String?
 
     var body: some View {
         HStack(spacing: 12) {
-            if let icon {
+            if let swatch {
+                ColorSwatch(color: swatch, radius: 4).frame(width: 18, height: 18).frame(width: 22)
+            } else if let icon {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: icon.path))
                     .resizable().frame(width: 24, height: 24).frame(width: 22)
             } else {

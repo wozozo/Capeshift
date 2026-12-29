@@ -378,7 +378,11 @@ public struct Shortcut: Codable, Equatable {
     }
 
     // Keep existing registrations alive until every new key and the local commit succeed.
-    public func replaceBindings(_ next: Bindings, commit: () throws -> Void) throws {
+    public func replaceBindings(
+        _ incoming: Bindings?, disabled disabledIDs: Set<String>? = nil, commit: () throws -> Void
+    ) throws {
+        let next = incoming ?? bindings
+        let nextDisabled = disabledIDs?.subtracting(Self.alwaysOn) ?? disabled
         guard recording == nil else { throw Failure.message("Finish recording a shortcut first.") }
         var replacements = [String: EventHotKeyRef]()
         var reassigned = [UInt32: String]()
@@ -392,7 +396,7 @@ public struct Shortcut: Codable, Equatable {
                 guard seen.insert(chord).inserted else {
                     throw Failure.message("Duplicate shortcut: \(shortcut.label)")
                 }
-                guard lookup[id] != nil, isEnabled(id) else { continue }
+                guard lookup[id] != nil, !nextDisabled.contains(id) else { continue }
                 if let error = errors[id], handles[id] == nil, bindings[id]?.matches(shortcut) == true {
                     remainingErrors[id] = error
                     continue
@@ -402,7 +406,13 @@ public struct Shortcut: Codable, Equatable {
                     replacements[id] = handle
                     reassigned[token.key] = id
                 } else {
-                    let handle = try register(shortcut, for: id)
+                    let handle: EventHotKeyRef
+                    do { handle = try register(shortcut, for: id) }
+                    catch where disabled.contains(id) && bindings[id]?.matches(shortcut) == true {
+                        // Re-enabling an existing shortcut can leave a local conflict, just like setEnabled.
+                        remainingErrors[id] = error.localizedDescription
+                        continue
+                    }
                     added.append(handle)
                     replacements[id] = handle
                     reassigned[serial] = id
@@ -414,13 +424,14 @@ public struct Shortcut: Codable, Equatable {
             ids = previousIDs
             throw error
         }
-        if let holdID, next[holdID] != bindings[holdID] { stopHold() }
+        if let holdID, next[holdID] != bindings[holdID] || nextDisabled.contains(holdID) { stopHold() }
         for (token, id) in previousIDs where reassigned[token] == nil {
             if let handle = handles[id] { UnregisterEventHotKey(handle) }
         }
         handles = replacements
         ids = reassigned
         bindings = next
+        disabled = nextDisabled
         errors = remainingErrors
     }
 

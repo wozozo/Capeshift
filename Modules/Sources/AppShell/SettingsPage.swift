@@ -13,13 +13,14 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case calendar = "Calendar"
     case browsers = "Browsers"
     case clipboard = "Clipboard"
+    case colorPicker = "Color Picker"
     case snippets = "Snippets"
     case quicklinks = "Quicklinks"
     case assistant = "AI"
 
     static let main: [Self] = [.general, .appearance, .commands, .keyboard, .mouse, .sync]
     static let features: [Self] = [
-        .search, .windows, .audio, .calendar, .browsers, .clipboard, .snippets, .quicklinks, .assistant,
+        .search, .windows, .audio, .calendar, .browsers, .clipboard, .colorPicker, .snippets, .quicklinks, .assistant,
     ]
 
     public var id: Self { self }
@@ -38,6 +39,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .calendar: "calendar"
         case .browsers: "globe"
         case .clipboard: "list.clipboard.fill"
+        case .colorPicker: "eyedropper"
         case .snippets: "text.quote"
         case .quicklinks: "link"
         case .assistant: "sparkles"
@@ -59,6 +61,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .calendar: "See your next event and join meetings as they start."
         case .browsers: "Open each link in the right browser or Chrome profile."
         case .clipboard: "Find and reuse the text and images you copied."
+        case .colorPicker: "Choose a format, then click a pixel on screen to copy its color. Press Esc to cancel."
         case .snippets: "Insert text you use often with a few keys."
         case .quicklinks: "Open saved links from the palette."
         case .assistant: "Translate and summarize text with an AI model."
@@ -80,6 +83,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .calendar: ["Show Upcoming Events", "Show in Menu Bar"]
         case .browsers: ["Set as Default", "Open Links In", "Shown in Prompt", "Chrome Profiles", "Rules"]
         case .clipboard: ["Save Clipboard History", "Keep History For", "Excluded Apps", "Delete Entries"]
+        case .colorPicker: ["HEX", "Lowercase HEX", "HEX Without #", "RGB", "HSL", "Display P3"]
         case .snippets: ["Expand Keywords Automatically", "Excluded Apps", "Import"]
         case .quicklinks: ["Import"]
         case .assistant: 
@@ -94,6 +98,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     /// Other names the search finds the page by, such as those of earlier pages. It doesn't show them.
     private var formerNames: [String] {
         switch self {
+        case .colorPicker: ["Pick Color", "Eyedropper", "スポイト", "採色", "カラーピッカー"]
         case .audio: ["Sound", "Speakers", "Headphones"]
         case .general: ["Privacy", "Permissions"]
         case .commands, .windows: ["Shortcuts"]

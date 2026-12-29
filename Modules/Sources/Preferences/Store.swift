@@ -71,7 +71,7 @@ extension Store {
     }
 
     private static let firstNames = ["search", "shortcuts", "sync-state"]
-    private var localNames: [String] { Self.firstNames + ["snippets", "quicklinks", "remaps", "browsers", "assistant", "ai-commands"] }
+    private var localNames: [String] { Self.firstNames + ["snippets", "quicklinks", "remaps", "browsers", "assistant", "ai-commands", "disabled"] }
     private var journalURL: URL { directory.appending(path: "sync-transaction.json") }
 
     public func recoverSync() throws {

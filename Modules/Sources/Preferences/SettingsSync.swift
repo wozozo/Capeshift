@@ -330,7 +330,8 @@ struct SyncState: Codable {
         }
     }
 
-    public func changed() {
+    public func changed(_ section: SyncProfile.Section? = nil) {
+        if let section, !selected.contains(section) { return }
         if review != nil { cancelReview() }
         guard connected else { return }
         pending = true

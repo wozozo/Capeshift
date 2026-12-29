@@ -10,6 +10,7 @@ public struct ClipboardEntry: Identifiable, Sendable, Equatable {
     public let id: Int64
     public let title: String
     public let isImage: Bool
+    public let isSingleLine: Bool
     /// The bundle identifier of the app the content was copied from.
     public let source: String?
     /// When the content was last copied or used.
@@ -17,7 +18,9 @@ public struct ClipboardEntry: Identifiable, Sendable, Equatable {
 
     public init(id: Int64, title: String, isImage: Bool, source: String?, date: Date) {
         self.id = id
-        self.title = title
+        let lines = title.components(separatedBy: .newlines)
+        self.isSingleLine = lines.count == 1
+        self.title = lines.joined(separator: " ")
         self.isImage = isImage
         self.source = source
         self.date = date

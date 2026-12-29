@@ -40,6 +40,7 @@ private final class RecognitionPanel: NSPanel {
     /// The shortcut to show beside a command in the menu.
     public var menuKey: (String) -> (key: String, modifiers: NSEvent.ModifierFlags)? = { _ in nil }
 
+    public var menuHidden: (String) -> Bool = { _ in false }
     public var audioProfiles: () -> [Candidate] = { [] }
 
     public func microphoneIndicator(_ symbol: String?, description: String) {
@@ -66,8 +67,13 @@ private final class RecognitionPanel: NSPanel {
                 if groups.updateValue(submenu, forKey: group) == nil {
                     submenu.delegate = self
                     let entry = menu.addItem(withTitle: group, action: nil, keyEquivalent: "")
-                    entry.image = NSImage(
-                        systemSymbolName: group == "Audio" ? "waveform" : group == "System" ? "gearshape.2" : "macwindow", accessibilityDescription: nil)
+                    let symbol = switch group {
+                    case "Audio": "waveform"
+                    case "System": "gearshape.2"
+                    case "Color Picker": "eyedropper"
+                    default: "macwindow"
+                    }
+                    entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
                     entry.submenu = submenu
                 }
                 if item.startsSection { submenu.addItem(.separator()) }
@@ -108,6 +114,12 @@ private final class RecognitionPanel: NSPanel {
             }
         }
         for entry in menu.items {
+            if let submenu = entry.submenu, submenu.title == "Color Picker" {
+                for item in submenu.items {
+                    if let id = item.representedObject as? String { item.isHidden = menuHidden(id) }
+                }
+                entry.isHidden = submenu.items.allSatisfy(\.isHidden)
+            }
             guard let id = entry.representedObject as? String else { continue }
             let shortcut = menuKey(id)
             entry.keyEquivalent = shortcut?.key ?? ""
