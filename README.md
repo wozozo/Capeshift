@@ -31,7 +31,7 @@ Requires macOS 14 or later and Xcode. There are no external dependencies.
 
 ```sh
 xcodebuild -project Capeshift.xcodeproj -scheme Capeshift -configuration Release -derivedDataPath "$PWD/DerivedData" build
-open DerivedData/Build/Products/Release/Capeshift.app
+env -u ELECTRON_RUN_AS_NODE open DerivedData/Build/Products/Release/Capeshift.app
 ```
 
 If `xcodebuild` fails because it points to the Command Line Tools, run `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` first.
