@@ -53,8 +53,15 @@ The palette opens when you start the app. After that, press **⌥ Space** or use
 | `left` | Move the window to the left half |
 | `12*(3+4)`, `72f to c`, `100 usd to jpy` | Calculate or convert; Return copies the result |
 | `g query` | Search Google |
+| `:3000`, `port:3000` | Inspect the process listening on TCP port 3000 |
 
 Press ⌘, to open Settings. Assign keys in Apps & Commands, or in Windows for window commands. Clipboard history, snippet expansion, key remapping, translation and summaries, reading web pages, and calendar events are off by default.
+
+### Process Manager
+
+When a dev server reports `EADDRINUSE`, type `:3000` with the port you need and press Return. Check the working directory, PID and other listening ports. Cancel is selected first. Press ↓ then Return to stop that process, or Esc to leave it running. Capeshift checks the port again. Retry your command in the terminal.
+
+Search for **Process Manager** with `kill`, `port` or `lsof`. **Ports** searches TCP listeners by port, process or project directory. **Processes** searches by name, path or PID. Tab switches between CPU and resident memory. **Details** shows listeners, established connections and open files. **Force…** can lose unsaved work. Capeshift only stops a verified process owned by your user and never automatically stops a replacement.
 
 ### Audio
 

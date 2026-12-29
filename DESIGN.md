@@ -6,6 +6,8 @@ See [Mouse settings](MOUSE.md) for the MX Master 4 design, migration and validat
 
 See [Audio switching and microphone controls](AUDIO.md) for audio switching, implementation status and planned extensions.
 
+See [Process Manager](PROCESSES.md) for direct port lookup, process list and lsof inspector.
+
 ## Modules
 
 Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and a Swift package (`Modules/`). It uses no external libraries.

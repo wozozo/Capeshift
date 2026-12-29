@@ -25,6 +25,8 @@ import SwiftUI
 import SystemCommands
 import WindowLayout
 
+extension ProcessSnapshot: @retroactive ProcessItem {}
+
 @main
 struct CapeshiftApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
@@ -64,6 +66,7 @@ struct CapeshiftApp: App {
     private let windows = WindowLayout()
     private let system = SystemCommands()
     private let audio = AudioDevices()
+    private let processPanel = ProcessPanel<ProcessSnapshot>()
     private let confirmation = ConfirmationPanel()
     private var history: ClipboardHistory!
     private var watcher: ClipboardWatcher!
@@ -136,6 +139,10 @@ struct CapeshiftApp: App {
         let matches = launcher.search(
             query, commands: runtime.catalog, value: value, links: found.links + appleShortcuts.candidates + aiCommands.candidates + audio.candidates,
             keyword: found.keyword, named: found.named)
+        if case .number(let port) = PortQuery(query), !launcher.disabled.contains(processManager.id) {
+            let info = Descriptor(inspectPort.id, "Inspect TCP Port \(port)", inspectPort.symbol, input: .text)
+            return [Candidate(info, value: .text(String(port)))] + matches
+        }
         guard query.isEmpty else {
             guard case .answer(let answer) = Calculator.answer(query, rates: rates.rates) else { return matches }
             return [answer.candidate] + matches
@@ -149,6 +156,14 @@ struct CapeshiftApp: App {
         aliases: ["preferences", "settings", "shortcuts", "keys"], allowsShortcut: false)
     private let browse = Descriptor(
         "clipboard.history", "Clipboard History", "list.clipboard", aliases: ["clipboard", "history", "paste"])
+    private let processManager = Descriptor(
+        "system.killProcess", "Process Manager", "waveform.path.ecg",
+        aliases: [
+            "kill", "kill process", "activity monitor", "force quit", "cpu", "memory", "プロセス", "強制終了",
+            "port", "open ports", "kill process by port", "port manager", "lsof", "ポート",
+        ], group: "System")
+    private let inspectPort = Descriptor(
+        "system.inspectTCPPort", "Inspect TCP Port", "network", input: .text, visible: false)
     private let searchSnippets = Descriptor(
         "snippets.search", "Search Snippets", "text.quote", aliases: ["snippet", "snippets", "template"])
     private let chat = Descriptor(
@@ -230,6 +245,17 @@ struct CapeshiftApp: App {
             await self?.presentHistory(context)
             return .none
         }
+        let manager = Action(processManager) { [weak self] _, context in
+            await self?.presentProcesses(context)
+            return .none
+        }
+        let lookup = Action(inspectPort) { [weak self] value, context in
+            guard case .text(let text) = value, case .number(let port) = PortQuery(":" + text) else {
+                throw Failure.invalid
+            }
+            await self?.presentProcesses(context, port: port)
+            return .none
+        }
         let snippets = Action(searchSnippets) { [weak self] _, context in
             await self?.presentSnippets(context)
             return .none
@@ -276,7 +302,7 @@ struct CapeshiftApp: App {
                 show, configure, browse, snippets, chat, translation, summary, pageSummary, videoSummary, customCommand,
                 camera.action, camera.choiceAction, recognition, writeText, writeImage,
                 savePNG, editor.action, overlay.action, openApp, toggleApp,
-                openQuicklink, runAppleShortcut,
+                openQuicklink, runAppleShortcut, manager, lookup,
             ] + WebSearch.allCases.map(\.action) + windows.actions + system.actions + audio.actions, workflows: workflows
         ) {
             await MainActor.run { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
@@ -341,6 +367,7 @@ struct CapeshiftApp: App {
         keys.intercept = { [weak self] shortcut in
             guard let self else { return false }
             return historyPanel.handle(key: shortcut.key, modifiers: shortcut.modifiers)
+                || processPanel.handle(key: shortcut.key, modifiers: shortcut.modifiers)
                 || snippetPanel.handle(key: shortcut.key, modifiers: shortcut.modifiers)
                 || answerPanel.handle(key: shortcut.key, modifiers: shortcut.modifiers)
         }
@@ -672,6 +699,11 @@ struct CapeshiftApp: App {
         expander.excluded = Set(library.preferences.excluded)
     }
 
+    private func presentProcesses(_ context: Invocation, port: Int? = nil) {
+        guard !launcher.disabled.contains(processManager.id) else { return }
+        processPanel.show(context, ports: port != nil, port: port) { [weak self] in self?.desktop.notice($0) }
+    }
+
     private func presentSnippets(_ context: Invocation) { snippetPanel.show(context) }
 
     private typealias Ask = @MainActor (Assistant, String, @escaping Assistant.Partial) async throws -> AssistantAnswer
@@ -980,6 +1012,7 @@ struct CapeshiftApp: App {
         }
         let context = Desktop.context()
         if id != summon.id { palette.hide() }
+        processPanel.hide()
         if id != browse.id { historyPanel.hide() }
         if id != searchSnippets.id { snippetPanel.hide() }
         answerPanel.hide()
