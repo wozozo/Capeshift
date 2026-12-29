@@ -1,30 +1,21 @@
+import Controls
 import SwiftUI
 
-public struct BrowserSettings<Apps: View>: View {
+public struct BrowserSettings: View {
     @ObservedObject private var router: BrowserRouter
     @State private var options = [BrowserOption]()
     @State private var isDefault = InstalledBrowsers.isDefault
     @State private var draft: BrowserRule?
     @State private var deleting: BrowserRule?
     @State private var error: String?
-    private let apps: ([String], @escaping ([String]) -> Void, @escaping (String) -> Void) -> Apps
 
-    /// `apps` lists the apps a rule applies to, changes them, and reports an error.
-    public init(
-        _ router: BrowserRouter,
-        @ViewBuilder apps: @escaping (
-            [String], _ change: @escaping ([String]) -> Void, _ failure: @escaping (String) -> Void
-        ) -> Apps
-    ) {
-        self.router = router
-        self.apps = apps
-    }
+    public init(_ router: BrowserRouter) { self.router = router }
 
     public var body: some View {
         // This section stays while a rule is edited, so its first row can look after the whole page.
         general
         if let draft {
-            BrowserRuleEditor(rule: draft, options: options, apps: apps) { self.draft = nil } save: { rule in
+            BrowserRuleEditor(rule: draft, options: options) { self.draft = nil } save: { rule in
                 try change { preferences in
                     if let index = preferences.rules.firstIndex(where: { $0.id == rule.id }) {
                         preferences.rules[index] = rule
@@ -108,7 +99,7 @@ public struct BrowserSettings<Apps: View>: View {
                     "macOS is blocking access to Chrome profiles. Turn on Google Chrome under Capeshift in Files & Folders."
                 ).foregroundStyle(.red)
                 HStack {
-                    Button("Open System Settings", action: openSystemSettings)
+                    Button("Open System Settings") { SystemSettingsPane.filesAndFolders.open() }
                     Button("Try Again", action: refresh)
                 }
             case .missing: Text("Google Chrome has no profiles on this Mac.").foregroundStyle(.secondary)
@@ -181,12 +172,6 @@ public struct BrowserSettings<Apps: View>: View {
             router.asking(false)
             isDefault = InstalledBrowsers.isDefault
             error = isDefault ? nil : "Capeshift wasn’t set as your default browser."
-        }
-    }
-
-    private func openSystemSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
-            NSWorkspace.shared.open(url)
         }
     }
 }

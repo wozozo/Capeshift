@@ -1,4 +1,5 @@
 import CommandAPI
+import Controls
 import ImageAccess
 import SwiftUI
 
@@ -86,11 +87,7 @@ import SwiftUI
     }
 
     private func place(_ window: NSWindow, for image: CGSize, on display: UInt32) {
-        let screen =
-            NSScreen.screens.first {
-                ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == display
-            } ?? NSScreen.main
-        guard let area = screen?.visibleFrame.insetBy(dx: 20, dy: 20) else { return }
+        guard let area = (NSScreen.display(display) ?? NSScreen.main)?.visibleFrame.insetBy(dx: 20, dy: 20) else { return }
         // Room for the margin around the image and the two bars.
         let content = CGSize(width: max(720, image.width + 32), height: max(360, image.height + 32 + EditorView.bars))
         let wanted = window.frameRect(forContentRect: CGRect(origin: .zero, size: content)).size

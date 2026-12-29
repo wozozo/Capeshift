@@ -1,3 +1,4 @@
+import Controls
 import SwiftUI
 
 public struct MeetingSettings: View {
@@ -29,7 +30,7 @@ public struct MeetingSettings: View {
             }
             if let message = calendar.blocked ? "Allow full access to Calendars in System Settings." : error {
                 LabeledContent {
-                    Button("Open System Settings", action: openSystemSettings)
+                    Button("Open System Settings") { SystemSettingsPane.calendars.open() }
                 } label: {
                     Text(message).foregroundStyle(.red)
                 }
@@ -58,11 +59,5 @@ public struct MeetingSettings: View {
     private static func title(_ lead: Int?) -> String {
         guard let lead else { return "Always" }
         return lead == 60 ? "1 Hour Before" : "\(lead) Minutes Before"
-    }
-
-    private func openSystemSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
-            NSWorkspace.shared.open(url)
-        }
     }
 }

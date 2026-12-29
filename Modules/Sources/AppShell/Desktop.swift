@@ -1,5 +1,6 @@
 import Combine
 import CommandAPI
+import Controls
 import SwiftUI
 
 /// A window that stays open behind other apps: the settings or the chats.
@@ -144,7 +145,7 @@ private final class RecognitionPanel: NSPanel {
 
     public static func context() -> Invocation {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-        let id = screen?.deviceDescription[.init("NSScreenNumber")] as? UInt32 ?? CGMainDisplayID()
+        let id = screen?.displayID ?? CGMainDisplayID()
         return Invocation(display: id, frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
     }
 
@@ -404,7 +405,7 @@ struct PrivacySection: View {
                 "Screen Recording", allowed: capture,
                 detail: "Capeshift captures your screen only on request. Text recognition runs locally on this Mac."
             ) {
-                openSettings("Privacy_ScreenCapture")
+                SystemSettingsPane.screenRecording.open()
             }
             .id(Desktop.permissions)
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
@@ -426,11 +427,11 @@ struct PrivacySection: View {
                 // The prompt also adds Capeshift to the list in System Settings.
                 let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                 _ = AXIsProcessTrustedWithOptions(options)
-                openSettings("Privacy_Accessibility")
+                SystemSettingsPane.accessibility.open()
             }
             // macOS reports this permission only while the other app is running.
             LabeledContent {
-                Button("Open System Settings") { openSettings("Privacy_Automation") }
+                Button("Open System Settings") { SystemSettingsPane.automation.open() }
                     .accessibilityHint("Automation")
             } label: {
                 Text("Automation")
@@ -461,11 +462,5 @@ struct PrivacySection: View {
     private func refresh() {
         capture = CGPreflightScreenCaptureAccess()
         accessibility = AXIsProcessTrusted()
-    }
-
-    private func openSettings(_ pane: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
-            NSWorkspace.shared.open(url)
-        }
     }
 }

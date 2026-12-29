@@ -1,8 +1,8 @@
+import Controls
 import SwiftUI
 
 /// Announces meetings that started. It never takes the keyboard, so typing can’t join a call by accident.
 @MainActor final class MeetingPanel {
-    var applyShadow: (NSPanel, CGFloat) -> Void = { _, _ in }
     var join: (Meeting) -> Void = { _ in }
     var dismiss: (Meeting) -> Void = { _ in }
 
@@ -48,7 +48,7 @@ import SwiftUI
             display: true)
         if panel == nil { window.alphaValue = 0 }
         window.orderFrontRegardless()
-        applyShadow(window, 16)
+        applyPanelShadow(to: window, cornerRadius: 16)
         if panel == nil {
             let children = window.childWindows ?? []
             for child in children { child.alphaValue = 0 }
@@ -73,10 +73,6 @@ import SwiftUI
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         return window
     }
-}
-
-private final class ClickableView: NSHostingView<MeetingList> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private struct MeetingList: View {

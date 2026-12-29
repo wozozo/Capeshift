@@ -1,10 +1,10 @@
+import Controls
 import SwiftUI
 
 /// The user’s commands, as rows of the AI Commands section.
 struct AICommandRows: View {
     @ObservedObject var library: AICommandLibrary
     let standard: ModelChoice
-    @State private var deleting: AICommand?
     @State private var error: String?
 
     var body: some View {
@@ -12,34 +12,21 @@ struct AICommandRows: View {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         ForEach(commands) { command in
-            HStack(spacing: 12) {
+            EditableRow(name: command.name, edit: { library.draft = command }, delete: { delete(command) }) {
                 Text(command.name).lineLimit(1)
                 Spacer()
                 Text((command.model ?? standard).summary).lineLimit(1).foregroundStyle(.secondary)
-                Group {
-                    Button { library.draft = command } label: { Image(systemName: "pencil") }
-                        .accessibilityLabel("Edit \(command.name)")
-                    Button { deleting = command } label: { Image(systemName: "trash") }
-                        .accessibilityLabel("Delete \(command.name)")
-                }.buttonStyle(.plain).foregroundStyle(.secondary)
             }
         }
         if let error = error ?? library.issue { Text(error).foregroundStyle(.red) }
-        // On one row, because an alert on several rows would appear once for each of them.
         Button("New AI Command") { library.draft = AICommand() }
-            .alert(
-                deleting.map { "Delete “\($0.name)”? This can’t be undone." } ?? "",
-                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                presenting: deleting
-            ) { command in
-                Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
-                Button("Delete", role: .destructive) {
-                    do {
-                        try library.remove(command.id)
-                        error = nil
-                    } catch { self.error = error.localizedDescription }
-                }
-            }
+    }
+
+    private func delete(_ command: AICommand) {
+        do {
+            try library.remove(command.id)
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 }
 

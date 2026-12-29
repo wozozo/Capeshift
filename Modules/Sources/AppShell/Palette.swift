@@ -1,5 +1,6 @@
 import Combine
 import CommandAPI
+import Controls
 import SwiftUI
 
 @MainActor public final class Palette: NSObject, NSWindowDelegate {

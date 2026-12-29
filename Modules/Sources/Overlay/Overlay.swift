@@ -1,4 +1,5 @@
 import CommandAPI
+import Controls
 import ImageAccess
 import SwiftUI
 
@@ -26,11 +27,7 @@ import SwiftUI
     private func present(_ frame: Frame, _ context: Invocation) throws {
         try Task.checkCancellation()
         close()
-        let screen =
-            NSScreen.screens.first {
-                ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == context.display
-            } ?? NSScreen.main
-        guard let area = screen?.visibleFrame else { return }
+        guard let area = (NSScreen.display(context.display) ?? NSScreen.main)?.visibleFrame else { return }
         let root = PreviewCard(
             frame: frame, actions: actions, close: { [weak self] in self?.close() },
             select: { [weak self] item in self?.invoke(Candidate(item, value: .image(frame)), context) },

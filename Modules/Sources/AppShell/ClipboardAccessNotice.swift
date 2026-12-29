@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Controls
 import SwiftUI
 
 /// A row explaining that macOS blocks reading the clipboard. Checks again whenever a window becomes key.
@@ -15,13 +16,7 @@ public struct ClipboardAccessNotice: View {
     public var body: some View {
         if access.isBlocked {
             LabeledContent {
-                Button("Open System Settings") {
-                    if let url = URL(
-                        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard")
-                    {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
+                Button("Open System Settings") { SystemSettingsPane.clipboard.open() }
             } label: {
                 Text(message).foregroundStyle(.red)
             }

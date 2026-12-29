@@ -1,11 +1,11 @@
 import AppKit
+import Controls
 import SwiftUI
 import UniformTypeIdentifiers
 
 public struct QuicklinkSettings: View {
     @ObservedObject private var library: QuicklinkLibrary
     @State private var error: String?
-    @State private var deleting: Quicklink?
 
     private let openRaycastExport: (Data) throws -> Void
 
@@ -31,32 +31,20 @@ public struct QuicklinkSettings: View {
             }
             if links.isEmpty { Text("No quicklinks yet.").foregroundStyle(.secondary) }
             ForEach(links) { link in
-                HStack(spacing: 12) {
+                EditableRow(
+                    name: link.name, edit: { library.draft = link },
+                    delete: { attempt { try library.remove(link.id) } }
+                ) {
                     Text(link.name).lineLimit(1)
                     if let keyword = link.keyword {
                         Text(keyword).lineLimit(1).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Group {
-                        Button { library.draft = link } label: { Image(systemName: "pencil") }
-                            .accessibilityLabel("Edit \(link.name)")
-                        Button { deleting = link } label: { Image(systemName: "trash") }
-                            .accessibilityLabel("Delete \(link.name)")
-                    }.buttonStyle(.plain).foregroundStyle(.secondary)
                 }
             }
-            // On one row, because an alert on the section would appear once for each row.
             HStack {
                 Button("New Quicklink") { library.draft = Quicklink(name: "", link: "") }
                 Button("Import…", action: importFile)
-            }
-            .alert(
-                deleting.map { "Delete “\($0.name)”? This can’t be undone." } ?? "",
-                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                presenting: deleting
-            ) { link in
-                Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
-                Button("Delete", role: .destructive) { attempt { try library.remove(link.id) } }
             }
             if let error = error ?? library.issue { Text(error).foregroundStyle(.red) }
             Text("Type a keyword or name in the palette, followed by a space and your search. Quicklinks are stored unencrypted on this Mac.")

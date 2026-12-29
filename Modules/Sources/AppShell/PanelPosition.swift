@@ -1,3 +1,4 @@
+import Controls
 import SwiftUI
 
 /// Where the user moved the panels, as the distance from the initial position on each display.
@@ -26,8 +27,6 @@ enum PanelPosition {
 }
 
 extension NSScreen {
-    var displayID: UInt32? { deviceDescription[.init("NSScreenNumber")] as? UInt32 }
-
     /// Stays the same after the display is connected again, unlike its ID.
     var positionKey: String {
         guard let displayID, let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else {
