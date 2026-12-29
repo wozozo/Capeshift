@@ -79,6 +79,7 @@ import SwiftUI
                 .onDisappear { cancelInput() }
                 .onChange(of: tab) { cancelInput() }
                 .onExitCommand { cancelInput() }
+                .onFocusLoss { if recording != nil { remapper.stopRecording() } }
         }
         switch tab {
         case "Buttons": buttons

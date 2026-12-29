@@ -54,6 +54,7 @@ public struct RemapPreferences: Codable, Equatable {
     @Published private(set) var error: String?
     public var onFailure: (String) -> Void = { _ in }
     private let monitor: KeyMonitor
+    private let keys = KeyRecording()
     private let save: (RemapPreferences) throws -> Void
 
     public init(
@@ -64,7 +65,9 @@ public struct RemapPreferences: Codable, Equatable {
         self.save = save
         monitor.onFailure { [weak self] in
             guard let self, self.active || self.recording else { return }
+            let remapping = self.active
             self.stopRecording()
+            guard remapping else { return self.report("Couldn’t record the key. Check Accessibility access.") }
             self.activate(false)
             self.report("Key remapping paused. Check Accessibility access and turn it on again in Keyboard.")
         }
@@ -106,6 +109,7 @@ public struct RemapPreferences: Codable, Equatable {
         try commit(next)
     }
 
+    /// `done` gets each key until the recording ends, which it learns from a final `.cancel`.
     func record(_ done: @escaping (Recorded) -> Void) {
         error = nil
         guard !monitor.cleaning else { error = "Resume the keyboard before recording."; return }
@@ -113,17 +117,20 @@ public struct RemapPreferences: Codable, Equatable {
             error = "Allow Accessibility access, then record the key again."
             return
         }
-        monitor.onRecorded = done
+        stopRecording()
+        keys.begin { [weak self] key in
+            if key == .cancel {
+                self?.monitor.recording = false
+                self?.recording = false
+            }
+            done(key)
+        }
+        monitor.onRecorded = { [keys] in keys.receive($0) }
         monitor.recording = true
         recording = true
     }
 
-    func stopRecording() {
-        guard recording else { return }
-        monitor.onRecorded = { _ in }
-        monitor.recording = false
-        recording = false
-    }
+    func stopRecording() { keys.end() }
 
     private static let accessMessage = "Allow Accessibility access, then turn key remapping on again."
 

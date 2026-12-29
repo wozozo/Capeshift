@@ -93,9 +93,7 @@ public struct RemapSettings: View {
                     Button("Cancel", action: stop).buttonStyle(.link).font(.callout)
                 }
             }
-            .onDisappear(perform: stop)
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in stop() }
+            .endsRecording(stop)
             Text("Quit other key remapping apps first. Remapping is unavailable in secure fields such as passwords.")
                 .font(.callout).foregroundStyle(.secondary)
         }
