@@ -263,7 +263,7 @@ final class SyncTests: XCTestCase {
     func testSettingsTransactions() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = Store(directory: directory, journaled: ["snippets", "audio"])
+        let store = Store(directory: directory, synced: ["snippets"], local: ["audio"])
         try store.save("old", as: "audio")
         try store.save(42, as: "shortcuts")
         XCTAssertThrowsError(try store.saveTogether(["audio", "shortcuts"]) {
@@ -314,6 +314,14 @@ final class SyncTests: XCTestCase {
         XCTAssertThrowsError(try store.recoverSync())
         XCTAssertEqual(try store.load("snippets", default: ""), "before")
         XCTAssertEqual(try store.load("layer", default: "none"), "none")
+
+        // 同期しないファイルが読めなくても、同期は止まらない
+        try FileManager.default.removeItem(at: journal)
+        let audio = directory.appending(path: "audio.json")
+        try FileManager.default.removeItem(at: audio)
+        try FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
+        try store.transaction(before: SyncProfile()) { try $0.save("after", as: "snippets") }
+        XCTAssertEqual(try store.load("snippets", default: ""), "after")
     }
 
     func testSharedSettings() throws {
@@ -755,7 +763,7 @@ final class SyncTests: XCTestCase {
     /// 共有しない値と、適用で消えるキーを持つ Mac
     private func makeTarget() throws -> (mac: Mac, removed: AICommand) {
         let files = Set(SyncProfile.Section.allCases.flatMap(\.files))
-        let store = Store(directory: root.appending(path: "B"), journaled: files), removed = AICommand(name: "Old", prompt: "Old.")
+        let store = Store(directory: root.appending(path: "B"), synced: files), removed = AICommand(name: "Old", prompt: "Old.")
         var snippets = SnippetPreferences(), remaps = RemapPreferences(), assistant = AssistantPreferences()
         snippets.enabled = true
         remaps.enabled = true

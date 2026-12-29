@@ -70,18 +70,13 @@ enum MouseIssue: Equatable {
         self.journal = journal
         self.command = command
         self.recording = recording
-        let holds: [(Notification.Name, MouseLifecycle.Event)] = [
-            (NSWorkspace.willSleepNotification, .hold(.asleep)), (NSWorkspace.didWakeNotification, .release(.asleep)),
-            (NSWorkspace.sessionDidResignActiveNotification, .hold(.sessionInactive)),
-            (NSWorkspace.sessionDidBecomeActiveNotification, .release(.sessionInactive)),
-        ]
-        let locks: [(Notification.Name, MouseLifecycle.Event)] = [
-            (Notification.Name("com.apple.screenIsLocked"), .hold(.locked)),
-            (Notification.Name("com.apple.screenIsUnlocked"), .release(.locked)),
-        ]
         let workspace = NSWorkspace.shared.notificationCenter, distributed = DistributedNotificationCenter.default()
-        for (name, event) in holds { observe(name, in: workspace) { $0.interrupted(event) } }
-        for (name, event) in locks { observe(name, in: distributed) { $0.interrupted(event) } }
+        observe(NSWorkspace.willSleepNotification, in: workspace) { $0.paused(.asleep) }
+        observe(NSWorkspace.didWakeNotification, in: workspace) { $0.resumed(.asleep) }
+        observe(NSWorkspace.sessionDidResignActiveNotification, in: workspace) { $0.paused(.sessionInactive) }
+        observe(NSWorkspace.sessionDidBecomeActiveNotification, in: workspace) { $0.resumed(.sessionInactive) }
+        observe(Notification.Name("com.apple.screenIsLocked"), in: distributed) { $0.paused(.locked) }
+        observe(Notification.Name("com.apple.screenIsUnlocked"), in: distributed) { $0.resumed(.locked) }
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didLaunchApplicationNotification] {
             observe(name, in: workspace) { $0.appsChanged() }
         }
@@ -115,10 +110,12 @@ enum MouseIssue: Equatable {
 
     var purpose: MouseLifecycle.Purpose? { enabled ? .control : recovery.needed ? .restore : nil }
 
-    private func interrupted(_ event: MouseLifecycle.Event) {
+    private func paused(_ hold: MouseLifecycle.Hold) { send(.hold(hold)) }
+
+    private func resumed(_ hold: MouseLifecycle.Hold) {
         // Other utilities may have started or quit meanwhile.
         checkHolds()
-        send(event)
+        send(.release(hold))
     }
 
     private func appsChanged() {

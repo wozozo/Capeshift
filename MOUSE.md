@@ -87,7 +87,7 @@ Custom Curve supplies one parametric curve. The gain starts at one and increases
 | Asleep, locked, or another user's session | The matching notification arrives. Control resumes only after all of them end |
 | Another mouse utility, or no Accessibility permission | A check every 3 seconds or on an app switch finds it gone |
 | Stopped by the user | The user starts control. Restoring the mouse goes on meanwhile |
-| Failed for good | The user presses Retry or stops control. Failures such as a disconnected receiver are retried every 3 seconds instead |
+| Failed for good | The Mac wakes or is unlocked, or the user presses Retry or stops control. Failures such as a disconnected receiver are retried every 3 seconds instead |
 
 Stopping control keeps pending restoration active across reconnects. If the original mouse is permanently unavailable, stop control and use **Device → Discard Pending Restore**. This clears the local recovery record after confirmation. It cannot restore the lost device or undo changes on it. Button assignments remain available for another mouse.
 
