@@ -2,13 +2,15 @@ import SwiftUI
 
 public struct WindowSettings: View {
     @ObservedObject private var keys: HotKeys
+    private let selected: String?
     private let preset: HotKeys.Bindings
     @State private var skipped = [String]()
     @State private var showsSkipped = true
     @State private var presetError: String?
     @State private var switchError: ShortcutSwitchError?
 
-    public init(_ keys: HotKeys, preset: HotKeys.Bindings) {
+    public init(_ keys: HotKeys, preset: HotKeys.Bindings, selected: String? = nil) {
+        self.selected = selected
         self.keys = keys
         self.preset = preset
     }
@@ -23,12 +25,13 @@ public struct WindowSettings: View {
                 Text("Turn off to hide them from the palette and stop their shortcuts. The shortcuts stay saved.")
                 ShortcutSwitchMessage(error: switchError, source: ShortcutCategory.window)
             }
+            .onChange(of: selected) { if selected != nil { keys.stopRecording() } }
             .recordsShortcuts(keys, shows: keys.isWindowCommand)
             presetRow
         }
         Section {
             ForEach(keys.targets.filter { keys.isWindowCommand($0.id) }) {
-                ShortcutRow(keys: keys, item: $0, error: $switchError).id($0.id)
+                ShortcutRow(keys: keys, item: $0, error: $switchError, highlighted: selected == $0.id).id($0.id)
             }
         } footer: {
             Text("Try another shortcut if nothing happens or two apps respond.")

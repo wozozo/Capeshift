@@ -4016,7 +4016,7 @@ final class CapeshiftTests: XCTestCase {
         let desktop = Desktop()
         desktop.showChat { EmptyView() }
         desktop.chat?.alphaValue = 0
-        desktop.configure(issues: [], prompt: EmptyModifier()) { _ in EmptyView() }
+        desktop.configure(issues: [], prompt: EmptyModifier()) { _, _ in EmptyView() }
         desktop.settings?.alphaValue = 0
         // 表示は次の順番に回されるので、ここで済ませる
         for window in [desktop.chat, desktop.settings] { window?.orderFrontRegardless() }
@@ -4224,7 +4224,13 @@ final class CapeshiftTests: XCTestCase {
         for query in ["スポイト", "Color Picker", "Display P3"] {
             XCTAssertEqual(SettingsPage.matches(query).map(\.page), [.colorPicker])
         }
-        XCTAssertTrue(SettingsPage.matches("  ").isEmpty)
+        let shortcuts = ["1Password", "1Password for Safari"].map { name in
+            SettingsMatch(shortcut: Candidate(Descriptor("app.open", name, "app", input: .app),
+                value: .app(URL(fileURLWithPath: "/Applications/" + name + ".app"))), isWindowCommand: false)
+        }
+        XCTAssertEqual(SettingsPage.matches(" 1password ", shortcuts: shortcuts), shortcuts)
+        XCTAssertEqual(SettingsPage.matches("safari", shortcuts: shortcuts).first?.target, "/Applications/1Password for Safari.app")
+        XCTAssertTrue(SettingsPage.matches("  ", shortcuts: shortcuts).isEmpty)
         XCTAssertEqual(
             SettingsPage.matches("summarize").map(\.page), [.assistant])
         XCTAssertEqual(SettingsPage.matches("read pages").map(\.page), [.assistant])

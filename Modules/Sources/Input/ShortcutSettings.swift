@@ -4,9 +4,15 @@ import SwiftUI
 public struct ShortcutSettings: View {
     @ObservedObject private var keys: HotKeys
     @State private var filter = ShortcutFilter()
+    @FocusState private var searchFocused: Bool
     @State private var switchError: ShortcutSwitchError?
 
-    public init(_ keys: HotKeys) { self.keys = keys }
+    private let selected: String?
+
+    public init(_ keys: HotKeys, selected: String? = nil) {
+        self.keys = keys
+        self.selected = selected
+    }
 
     public var body: some View {
         let targets = keys.targets.filter { !keys.isWindowCommand($0.id) }
@@ -33,7 +39,20 @@ public struct ShortcutSettings: View {
             if !items.isEmpty || !absent.isEmpty {
                 Section {
                     ForEach(absent, id: \.self, content: missingRow)
-                    ForEach(items) { ShortcutRow(keys: keys, item: $0, error: $switchError).id($0.id) }
+                    if !items.isEmpty {
+                        // The grouped form lays out every direct row, including those offscreen.
+                        LazyVStack(spacing: 0) {
+                            ForEach(items) { item in
+                                ShortcutRow(keys: keys, item: item, error: $switchError, highlighted: selected == item.id)
+                                    .padding(.top, item.id == items.first?.id ? 0 : 15)
+                                    .padding(.bottom, item.id == items.last?.id ? 0 : 15)
+                                    .overlay(alignment: .bottom) {
+                                        if item.id != items.last?.id { Divider() }
+                                    }
+                                    .id(item.id)
+                            }
+                        }
+                    }
                 } header: {
                     header(category, count: items.count)
                 }
@@ -58,16 +77,27 @@ public struct ShortcutSettings: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search", text: change(\.query), prompt: Text("Search apps and commands"))
-                .labelsHidden().textFieldStyle(.plain).disabled(keys.recording != nil)
+                .labelsHidden().textFieldStyle(.plain).focused($searchFocused)
             if !filter.query.isEmpty {
                 Button {
                     filter.query = ""
+                    searchFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear Search")
             }
         }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color(nsColor: .textBackgroundColor), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(
+                searchFocused ? Color.accentColor : .primary.opacity(0.22), lineWidth: searchFocused ? 2 : 1
+            ).allowsHitTesting(false)
+        }
+        .contentShape(Capsule())
+        .onTapGesture { if keys.recording == nil { searchFocused = true } }
+        .disabled(keys.recording != nil)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -84,6 +114,12 @@ public struct ShortcutSettings: View {
                             ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }.labelStyle(.titleAndIcon)
             }
+        }
+        .onDisappear { ShortcutRow.clearIcons() }
+        .onChange(of: selected) {
+            guard selected != nil else { return }
+            keys.stopRecording()
+            filter = ShortcutFilter()
         }
         .recordsShortcuts(keys, shows: { !keys.isWindowCommand($0) }, reveal: { filter = ShortcutFilter() })
     }

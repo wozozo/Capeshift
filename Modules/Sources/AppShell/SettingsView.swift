@@ -13,16 +13,20 @@ private enum SettingsLayout {
 struct SettingsView<Content: View>: View {
     @ObservedObject var navigation: SettingsNavigation
     let issues: [String]
-    @ViewBuilder let content: (SettingsPage) -> Content
+    @ViewBuilder let content: (SettingsPage, String?) -> Content
     @State private var query = ""
     @State private var match: SettingsMatch?
+    @State private var highlighted: String?
     @State private var collapsedPage: SettingsPage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             sidebar
-                .searchable(text: $query, placement: .sidebar, prompt: "Search settings")
+                .searchable(text: $query, placement: .sidebar, prompt: "Search apps and settings")
+                .background {
+                    Button("Find", action: focusSearch).keyboardShortcut("f").hidden()
+                }
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(220)
         } detail: {
@@ -71,28 +75,60 @@ struct SettingsView<Content: View>: View {
         }
     }
 
+    // A search can stay presented after focus moves to a setting. searchFocused requires macOS 15.
+    private func focusSearch() {
+        func field(in view: NSView) -> NSSearchField? {
+            if let search = view as? NSSearchField { return search }
+            for child in view.subviews {
+                if let search = field(in: child) { return search }
+            }
+            return nil
+        }
+        if let content = NSApp.keyWindow?.contentView { field(in: content)?.selectText(nil) }
+    }
+
     // One list for both states, because replacing it takes the focus from the search field.
     private var sidebar: some View {
         let searching = !query.allSatisfy(\.isWhitespace)
-        let matches = SettingsPage.matches(query)
+        let matches = SettingsPage.matches(query, shortcuts: navigation.shortcuts)
         return List(
             selection: Binding(
                 get: { searching ? match : SettingsMatch(page: navigation.page, setting: nil) },
                 set: {
-                    guard let next = $0 else { return }
-                    match = next
-                    navigation.open(next.page)
+                    if let next = $0 { open(next) }
                 })
         ) {
             if searching {
-                ForEach(matches) { row($0) }
+                ForEach(matches) { item in
+                    row(item)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(TapGesture().onEnded {
+                            // Clicking the selected result again need not change the List selection.
+                            if match == item { open(item) }
+                        })
+                }
             } else {
                 Section { pages(SettingsPage.main) }
                 Section { pages(SettingsPage.features) }
             }
         }
         .overlay { if searching && matches.isEmpty { ContentUnavailableView.search(text: query) } }
-        .onChange(of: query) { match = nil }
+        .onChange(of: query) {
+            match = nil
+            highlighted = nil
+        }
+        .task(id: highlighted) {
+            guard highlighted != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+            highlighted = nil
+        }
+    }
+
+    private func open(_ item: SettingsMatch) {
+        match = item
+        highlighted = item.target
+        navigation.open(item.page)
+        navigation.target = item.target
     }
 
     private func pages(_ pages: [SettingsPage]) -> some View {
@@ -123,7 +159,7 @@ struct SettingsView<Content: View>: View {
                         GeneralSection()
                         PrivacySection()
                     case .appearance: AppearanceSection()
-                    default: content(page)
+                    default: content(page, match?.page == page ? highlighted : nil)
                     }
                 }.padding(.vertical, SettingsLayout.row)
             }

@@ -1,3 +1,4 @@
+import Combine
 import CommandAPI
 import SwiftUI
 
@@ -146,8 +147,9 @@ private final class RecognitionPanel: NSPanel {
 
     /// `item` is the ID of a row to scroll to on the requested page.
     public func configure<Content: View, Prompt: ViewModifier>(
-        issues: [String], requestedPage: SettingsPage? = nil, item: String? = nil, prompt: Prompt,
-        @ViewBuilder content: @escaping (SettingsPage) -> Content
+        issues: [String], requestedPage: SettingsPage? = nil, item: String? = nil,
+        shortcuts: AnyPublisher<[SettingsMatch], Never> = Empty().eraseToAnyPublisher(), prompt: Prompt,
+        @ViewBuilder content: @escaping (SettingsPage, String?) -> Content
     ) {
         if let settings, settings.isVisible || settings.isMiniaturized {
             if let requestedPage { navigation.open(requestedPage) }
@@ -167,7 +169,7 @@ private final class RecognitionPanel: NSPanel {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 720, height: 460)
-        navigation = SettingsNavigation(requestedPage ?? .general)
+        navigation = SettingsNavigation(requestedPage ?? .general, shortcuts: shortcuts)
         navigation.target = item
         let root = SettingsView(navigation: navigation, issues: issues, content: content)
             .modifier(prompt)

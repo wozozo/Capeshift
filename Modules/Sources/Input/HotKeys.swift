@@ -143,7 +143,7 @@ public struct Shortcut: Codable, Equatable {
     @Published public private(set) var recording: String?
     /// The item to show and record in the settings. They clear it when they do.
     @Published public var requested: String?
-    @Published private(set) var targets: [Candidate] = []
+    @Published public private(set) var targets: [Candidate] = []
     /// The items the user turned off. They keep their shortcuts, but the keys aren't registered.
     @Published public private(set) var disabled: Set<String>
     private var monitor: Any?

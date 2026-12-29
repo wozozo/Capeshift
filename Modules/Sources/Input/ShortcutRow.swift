@@ -57,6 +57,22 @@ struct ShortcutRow: View {
     @ObservedObject var keys: HotKeys
     let item: Candidate
     @Binding var error: ShortcutSwitchError?
+    var highlighted = false
+
+    private static let icons: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    static func clearIcons() { icons.removeAllObjects() }
+
+    private func icon(for url: URL) -> NSImage {
+        if let image = Self.icons.object(forKey: url as NSURL) { return image }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        Self.icons.setObject(image, forKey: url as NSURL)
+        return image
+    }
 
     var body: some View {
         let active = keys.recording == item.id
@@ -65,7 +81,7 @@ struct ShortcutRow: View {
             HStack(spacing: 10) {
                 Group {
                     if let url = item.icon {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+                        Image(nsImage: icon(for: url)).resizable()
                     } else {
                         Image(systemName: item.info.symbol).font(.system(size: 15)).foregroundStyle(.secondary)
                     }
@@ -108,6 +124,13 @@ struct ShortcutRow: View {
                 Text(message).font(.callout).foregroundStyle(.red).padding(.leading, 34)
             }
             ShortcutSwitchMessage(error: error, source: item.id).padding(.leading, 34)
+        }
+        .background {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.accentColor)
+                .padding(.horizontal, -6).padding(.vertical, -8)
+                .opacity(highlighted ? 0.14 : 0)
+                .animation(.easeOut(duration: 0.25), value: highlighted)
         }
     }
 

@@ -920,14 +920,17 @@ struct CapeshiftApp: App {
         refreshAppleShortcuts()
         desktop.configure(
             issues: issues, requestedPage: page, item: requested ?? row,
+            shortcuts: keys.$targets.map { targets in
+                targets.map { SettingsMatch(shortcut: $0, isWindowCommand: keys.isWindowCommand($0.id)) }
+            }.eraseToAnyPublisher(),
             prompt: SettingsSheets(sync: sync, raycast: raycast)
         ) {
             [
                 weak self, keys, layer, remapper, history, library, quicklinks, expander, launcher, raycast, sync, meetings,
                 browsers, assistant, aiCommands, pages, audio, store
-            ] section in
+            ] section, selected in
             switch section {
-            case .commands: ShortcutSettings(keys)
+            case .commands: ShortcutSettings(keys, selected: selected)
             case .audio:
                 AudioSettings(audio, release: { id, next in
                     try keys.release(id) { shortcuts in
@@ -942,7 +945,7 @@ struct CapeshiftApp: App {
                 } header: { Text("Shortcuts") } footer: {
                     Text("Microphone mute affects the default input. Apps using another microphone may still hear you. Assign device and linked shortcuts in Apps & Commands → Audio.")
                 }
-            case .windows: WindowSettings(keys, preset: Self.magnetShortcuts)
+            case .windows: WindowSettings(keys, preset: Self.magnetShortcuts, selected: selected)
             case .search:
                 SyncedSearchSettings(sync: sync, launcher: launcher) { try self?.saveSearch($0) }
             case .calendar: MeetingSettings(meetings)

@@ -1,3 +1,4 @@
+import CommandAPI
 import SwiftUI
 
 public enum SettingsPage: String, CaseIterable, Identifiable {
@@ -73,23 +74,27 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: ["Launch at Login", "Screen Recording", "Accessibility", "Automation"]
         case .appearance: ["Theme", "Background Transparency"]
-        case .commands: []
-        case .mouse: ["MX Master 4", "Buttons", "Wheel", "SmartShift", "Pointer", "Sensitivity", "Acceleration", "DPI"]
-        case .keyboard: ["Enable Key Remapping", "Rules", "Enable F18 Layer"]
-        case .sync: ["Sync on This Mac", "Create Sync Folder", "Connect Existing Folder", "Local Backups"]
+        case .commands: ["Assigned Only", "All Categories"]
+        case .mouse: ["MX Master 4", "Buttons", "Wheel", "SmartShift", "Pointer", "Sensitivity", "Acceleration", "DPI",
+            "Customize Scrolling", "Reverse Direction", "Smooth Scrolling", "Speed", "Low-Speed Boost",
+            "Pointer Motion", "Custom Curve", "Mouse Sensor", "Review SteerMouse Setup"]
+        case .keyboard: ["Enable Key Remapping", "Rules", "Enable F18 Layer", "Clean Keyboard", "Duration"]
+        case .sync: ["Sync on This Mac", "Create Sync Folder", "Connect Existing Folder", "Local Backups", "Check Now", "Disconnect", "Restore", "Review Changes"]
         case .search: ["Input Mode on Open", "Web Search", "Default Engine", "Search Keywords"]
-        case .audio: ["Output", "Input", "Linked Devices", "Audio Profiles", "Default Volume", "Push to Talk", "Push to Mute", "Microphone Mute", "Favorites", "Speak Device Changes", "Show Notifications"]
+        case .audio: ["Output", "Input", "Linked Devices", "Audio Profiles", "Default Volume", "Push to Talk", "Push to Mute", "Microphone Mute", "Favorites", "Speak Device Changes", "Show Notifications",
+            "Link Selection", "New Profile", "Hold Mode", "Change devices immediately",
+            "Notify when other apps or macOS change devices", "Speak audio device changes"]
         case .windows: ["Enable Window Commands", "Assign Magnet Shortcuts"]
         case .calendar: ["Show Upcoming Events", "Show in Menu Bar"]
         case .browsers: ["Set as Default", "Open Links In", "Shown in Prompt", "Chrome Profiles", "Rules"]
         case .clipboard: ["Save Clipboard History", "Keep History For", "Excluded Apps", "Delete Entries"]
         case .colorPicker: ["HEX", "Lowercase HEX", "HEX Without #", "RGB", "HSL", "Display P3"]
-        case .snippets: ["Expand Keywords Automatically", "Excluded Apps", "Import"]
-        case .quicklinks: ["Import"]
+        case .snippets: ["Expand Keywords Automatically", "Excluded Apps", "New Snippet", "Import"]
+        case .quicklinks: ["New Quicklink", "Import"]
         case .assistant: 
             [
                 "AI Commands for Selected Text", "API Key", "Check Connection", "Default Model",
-                "New AI Command",
+                "New AI Command", "Web Search in Chats",
                 "Read Pages with Raycast Companion",
             ]
         }
@@ -108,22 +113,41 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    static func matches(_ query: String) -> [SettingsMatch] {
+    static func matches(_ query: String, shortcuts: [SettingsMatch] = []) -> [SettingsMatch] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return [] }
         func found(_ name: String) -> Bool { name.localizedCaseInsensitiveContains(term) }
-        return (main + features).flatMap { page in
+        let pages = (main + features).flatMap { page in
             (([page.rawValue] + page.formerNames).contains(where: found) ? [SettingsMatch(page: page, setting: nil)] : [])
                 + page.settings.filter(found).map { SettingsMatch(page: page, setting: $0) }
+        }
+        return pages + shortcuts.filter { match in
+            match.setting.map(found) == true || match.aliases.contains(where: found)
         }
     }
 }
 
 /// A page, or one setting on it, that matches a search.
-struct SettingsMatch: Identifiable, Hashable {
+public struct SettingsMatch: Identifiable, Hashable {
     let page: SettingsPage
     let setting: String?
-    var id: Self { self }
+    let target: String?
+    let aliases: [String]
+    public var id: Self { self }
+
+    init(page: SettingsPage, setting: String?) {
+        self.page = page
+        self.setting = setting
+        target = nil
+        aliases = []
+    }
+
+    public init(shortcut: Candidate, isWindowCommand: Bool) {
+        page = isWindowCommand ? .windows : .commands
+        setting = shortcut.info.title
+        target = shortcut.id
+        aliases = shortcut.info.aliases
+    }
 }
 
 struct SettingsIcon: View {

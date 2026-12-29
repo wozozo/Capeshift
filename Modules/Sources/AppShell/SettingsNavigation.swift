@@ -8,7 +8,12 @@ import Combine
     private var past = [SettingsPage]()
     private var future = [SettingsPage]()
 
-    init(_ page: SettingsPage) { self.page = page }
+    @Published private(set) var shortcuts = [SettingsMatch]()
+
+    init(_ page: SettingsPage, shortcuts: AnyPublisher<[SettingsMatch], Never>? = nil) {
+        self.page = page
+        shortcuts?.removeDuplicates().assign(to: &$shortcuts)
+    }
 
     var canGoBack: Bool { !past.isEmpty }
     var canGoForward: Bool { !future.isEmpty }
