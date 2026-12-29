@@ -223,6 +223,7 @@ private final class RecognitionPanel: NSPanel {
         host.sceneBridgingOptions = [.toolbars, .title]
         window.contentView = host
         window.center()
+        window.setFrameAutosaveName("AIChat")
         window.delegate = self
         return window
     }
