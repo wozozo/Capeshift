@@ -257,33 +257,62 @@ final class SyncTests: XCTestCase {
         second.disconnect()
         first.disconnect()
         XCTAssertEqual(try SyncFolder(url: folder).coordinated(), final)
-        try store.save("before", as: "search")
+    }
 
-        let directory = root.appending(path: "audio-local")
-        let local = Store(directory: directory)
-        try local.save("old", as: "audio")
-        try local.save(42, as: "shortcuts")
-        XCTAssertThrowsError(try local.saveTogether(["audio", "shortcuts"]) {
+    func testSettingsTransactions() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = Store(directory: directory, journaled: ["snippets", "audio"])
+        try store.save("old", as: "audio")
+        try store.save(42, as: "shortcuts")
+        XCTAssertThrowsError(try store.saveTogether(["audio", "shortcuts"]) {
             try $0.save("new", as: "audio")
             try $0.save("wrong", as: "shortcuts")
         })
-        XCTAssertEqual(try local.load("audio", default: ""), "old")
+        XCTAssertEqual(try store.load("audio", default: ""), "old")
         try Data("{".utf8).write(to: directory.appending(path: "audio-bindings.json"))
-        _ = try local.loadAudioLabels(default: AudioLabels())
-        try local.save(AudioLabels(), as: "audio-bindings")
+        _ = try store.loadCache("audio-bindings", default: AudioLabels())
+        try store.save(AudioLabels(), as: "audio-bindings")
 
-        // A failed change restores every file. One interrupted in the first version leaves the newer files alone.
+        // A failed change restores every file, also when it saves one that couldn’t be restored.
         try store.save("before", as: "snippets")
-        XCTAssertThrowsError(try store.transaction(before: b) { store in
+        XCTAssertThrowsError(try store.transaction(before: SyncProfile()) { store in
             try store.save("after", as: "snippets")
             throw Failure.invalid
         })
-        try Data(#"{"files":{}}"#.utf8).write(to: root.appending(path: "B/sync-transaction.json"))
+        XCTAssertThrowsError(try store.transaction(before: SyncProfile()) { store in
+            try store.save("after", as: "snippets")
+            try store.save("after", as: "layer")
+        })
+        XCTAssertEqual(try store.load("snippets", default: ""), "before")
+        XCTAssertEqual(try store.load("layer", default: "none"), "none")
+        XCTAssertThrowsError(try store.saveTogether(["layer"]) { _ in XCTFail("Changed a file that can’t be restored") })
+
+        // One interrupted in the first version leaves the newer files alone.
+        let journal = directory.appending(path: "sync-transaction.json")
+        try store.save("before", as: "search")
+        try Data(#"{"files":{}}"#.utf8).write(to: journal)
         XCTAssertThrowsError(try store.save("during", as: "search"))
-        try store.save(MouseRecovery(), as: "mouse-recovery")
+        try store.saveDuringTransaction(MouseRecovery(), as: "mouse-recovery")
         try store.recoverSync()
         XCTAssertEqual(try store.load("search", default: "none"), "none")
         XCTAssertEqual(try store.load("snippets", default: ""), "before")
+        XCTAssertEqual(try store.load("shortcuts", default: 0), 0)
+
+        let old = Data(#"{"version":1,"value":"older"}"#.utf8).base64EncodedString()
+        func interrupt(_ name: String) throws {
+            try Data(#"{"files":{"\#(name)":"\#(old)"},"names":["\#(name)","snippets"]}"#.utf8)
+                .write(to: journal)
+        }
+        try interrupt("audio")
+        try store.recoverSync()
+        XCTAssertEqual(try store.load("audio", default: ""), "older")
+        XCTAssertEqual(try store.load("snippets", default: "none"), "none")
+        try store.save("before", as: "snippets")
+        try interrupt("layer")
+        XCTAssertThrowsError(try store.recoverSync())
+        XCTAssertEqual(try store.load("snippets", default: ""), "before")
+        XCTAssertEqual(try store.load("layer", default: "none"), "none")
     }
 
     func testSharedSettings() throws {
@@ -724,7 +753,8 @@ final class SyncTests: XCTestCase {
 
     /// 共有しない値と、適用で消えるキーを持つ Mac
     private func makeTarget() throws -> (mac: Mac, removed: AICommand) {
-        let store = Store(directory: root.appending(path: "B")), removed = AICommand(name: "Old", prompt: "Old.")
+        let files = Set(SyncProfile.Section.allCases.flatMap(\.files))
+        let store = Store(directory: root.appending(path: "B"), journaled: files), removed = AICommand(name: "Old", prompt: "Old.")
         var snippets = SnippetPreferences(), remaps = RemapPreferences(), assistant = AssistantPreferences()
         snippets.enabled = true
         remaps.enabled = true

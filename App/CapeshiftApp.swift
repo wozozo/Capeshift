@@ -52,7 +52,8 @@ struct CapeshiftApp: App {
     private let desktop = Desktop()
     private let launcher = Launcher()
     private let appleShortcuts = AppleShortcutLibrary()
-    private let store = Store()
+    /// Audio is changed together with shortcuts, but never synced.
+    private let store = Store(journaled: Set(SyncProfile.Section.allCases.flatMap(\.files)).union(["audio"]))
     private var routes = [String: String]()
     private lazy var sync = SettingsSync(
         store: store, read: { [unowned self] in try synced.read($0) },
@@ -364,7 +365,7 @@ struct CapeshiftApp: App {
         }
         bindings[settings.id] = nil
         var labels = AudioLabels()
-        do { labels = try store.loadAudioLabels(default: labels) }
+        do { labels = try store.loadCache("audio-bindings", default: labels) }
         catch { issues.append(error.localizedDescription) }
         audio.saveLabels = { [store] in try store.save($0, as: "audio-bindings") }
         audio.labelError = { [weak self] in self?.desktop.notice($0, error: true) }
@@ -451,7 +452,7 @@ struct CapeshiftApp: App {
                     try store.save(value, as: "mouse")
                     audio.rememberMouse(value.commandIDs)
                 },
-                journal: { [store] in try store.save($0, as: "mouse-recovery") },
+                journal: { [store] in try store.saveDuringTransaction($0, as: "mouse-recovery") },
                 recording: { [weak self] in self?.keys.recording != nil || self?.remapper.recording == true || self?.monitor.cleaning == true },
                 command: { [weak self] id in
                     guard let self, !keys.disabled.contains(id) else { return }
