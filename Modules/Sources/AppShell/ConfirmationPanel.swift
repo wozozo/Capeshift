@@ -2,40 +2,28 @@ import Carbon
 import CommandAPI
 import SwiftUI
 
-@MainActor public final class ConfirmationPanel: NSObject, NSWindowDelegate {
-    private var panel: KeyPanel?
-    private var model: ConfirmationModel?
+@MainActor public final class ConfirmationPanel {
+    private let host: PanelHost
+
+    public init(_ host: PanelHost) { self.host = host }
 
     /// Returns whether the user confirmed. Leaving the panel or asking again cancels.
     public func ask(_ confirmation: Confirmation, on display: UInt32) async -> Bool {
-        model?.finish(false)
         guard let window = KeyPanel.make(on: display, height: 190) else { return false }
         return await withCheckedContinuation { answer in
             let model = ConfirmationModel { [weak self] confirmed in
-                self?.close()
+                if let self { host.close(self) }
                 answer.resume(returning: confirmed)
             }
-            window.delegate = self
             window.onKey = { event in
                 // The Return that ran the command may still be held down.
                 if !event.isARepeat, let key = Self.key(for: event) { model.handle(key) }
                 return true
             }
-            panel = window
-            self.model = model
-            window.present(ConfirmationPanelView(model: model, confirmation: confirmation))
+            host.open(
+                self, window, content: ConfirmationPanelView(model: model, confirmation: confirmation), question: true,
+                closed: { model.finish(false) })
         }
-    }
-
-    public func windowDidResignKey(_ notification: Notification) { model?.finish(false) }
-
-    private func close() {
-        let old = panel
-        panel = nil
-        model = nil
-        old?.delegate = nil
-        old?.orderOut(nil)
-        old?.contentView = nil
     }
 
     private static func key(for event: NSEvent) -> ConfirmationModel.Key? {

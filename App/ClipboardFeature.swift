@@ -19,12 +19,14 @@ import SystemCommands
     private let monitor: KeyMonitor
     private let launcher: Launcher
     private let desktop: Desktop
+    private let panels: PanelHost
     private let watcher: ClipboardWatcher
     private let paster: SnippetPaster
     private let sampler = ColorSampler()
     private lazy var historyPanel: HistoryPanel = {
         let entries = history.store
         return HistoryPanel(
+            panels,
             HistoryActions(
                 search: { try await entries.search($0) }, content: { try await entries.content($0) },
                 ids: { [weak self] period in
@@ -36,6 +38,7 @@ import SystemCommands
                 settings: { [weak self] in self?.configure(.clipboard) }))
     }()
     private lazy var snippetPanel = SnippetPanel(
+        panels,
         SnippetActions(
             search: { [snippets] in snippets.preferences.search($0) },
             use: { [paster] snippet, context, paste in
@@ -51,12 +54,13 @@ import SystemCommands
             }, settings: { [weak self] in self?.configure(.snippets) }))
 
     init(
-        _ saved: SavedSettings, monitor: KeyMonitor, launcher: Launcher, desktop: Desktop,
+        _ saved: SavedSettings, monitor: KeyMonitor, launcher: Launcher, desktop: Desktop, panels: PanelHost,
         changed: @escaping (SyncProfile.Section) -> Void
     ) {
         self.monitor = monitor
         self.launcher = launcher
         self.desktop = desktop
+        self.panels = panels
         let store = saved.store
         let history = ClipboardHistory(saved.loadOptional("history", default: HistoryPreferences()).value) {
             try store.save($0, as: "history")
@@ -94,7 +98,7 @@ import SystemCommands
     var actions: [Action] {
         [
             Action(Commands.history, by: self) { feature, context in await feature.presentHistory(context) },
-            Action(Commands.snippets, by: self) { feature, context in feature.snippetPanel.show(context) },
+            Action(Commands.snippets, by: self) { feature, context in feature.snippetPanel.toggle(context) },
         ]
     }
 
@@ -107,20 +111,19 @@ import SystemCommands
     /// Whether a paste or an expansion is in progress.
     var pasting: Bool { paster.busy }
 
-    func handle(key: UInt32, modifiers: UInt32) -> Bool {
-        historyPanel.handle(key: key, modifiers: modifiers) || snippetPanel.handle(key: key, modifiers: modifiers)
-    }
-
-    /// Hides the panels, except the one that the command itself closes or opens.
-    func hidePanels(for command: String) {
-        if command != Commands.history.id { historyPanel.hide() }
-        if command != Commands.snippets.id { snippetPanel.hide() }
+    /// The panel that the command opens or closes.
+    func toggledPanel(_ command: String) -> AnyObject? {
+        switch command {
+        case Commands.history.id: historyPanel
+        case Commands.snippets.id: snippetPanel
+        default: nil
+        }
     }
 
     func presentHistory(_ context: Invocation, deleting: Bool = false) async {
         // Include a copy made since the last check.
         await watcher.poll()
-        historyPanel.show(context, notice: history.notice(blocked: clipboardAccessBlocked), deleting: deleting)
+        historyPanel.toggle(context, notice: history.notice(blocked: clipboardAccessBlocked), deleting: deleting)
     }
 
     /// Pastes the text as it is over the selection.

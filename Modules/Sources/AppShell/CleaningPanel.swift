@@ -2,21 +2,21 @@ import Carbon
 import Controls
 import SwiftUI
 
-@MainActor public final class CleaningPanel: NSObject, NSWindowDelegate, ObservableObject {
-    private var picker: KeyPanel?
+@MainActor public final class CleaningPanel: ObservableObject {
+    private let host: PanelHost
     private var panel: NSPanel?
     private var answer: CheckedContinuation<Int?, Never>?
     @Published fileprivate var selection = 0
     @Published fileprivate var deadline: TimeInterval?
     public var resume: () -> Void = {}
 
+    public init(_ host: PanelHost) { self.host = host }
+
     public func choose(_ options: [String], selected: Int, on display: UInt32) async -> Int? {
-        guard picker == nil, let window = KeyPanel.make(on: display, height: 300) else { return nil }
+        guard !host.isOpen(self), let window = KeyPanel.make(on: display, height: 300) else { return nil }
         return await withCheckedContinuation { answer in
             self.answer = answer
             selection = selected
-            picker = window
-            window.delegate = self
             window.onKey = { [weak self] event in
                 guard let self else { return false }
                 switch Int(event.keyCode) {
@@ -29,19 +29,17 @@ import SwiftUI
                 }
                 return true
             }
-            window.present(DurationPicker(model: self, options: options))
+            host.open(
+                self, window, content: DurationPicker(model: self, options: options), question: true,
+                closed: { [weak self] in self?.finish(nil) })
         }
     }
 
-    public func windowDidResignKey(_ notification: Notification) { finish(nil) }
-
     fileprivate func finish(_ index: Int?) {
-        picker?.delegate = nil
-        picker?.orderOut(nil)
-        picker?.contentView = nil
-        picker = nil
+        let answer = answer
+        self.answer = nil
+        host.close(self)
         answer?.resume(returning: index)
-        answer = nil
     }
 
     public func show(on display: UInt32) {

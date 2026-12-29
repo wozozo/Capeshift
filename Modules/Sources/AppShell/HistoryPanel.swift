@@ -3,65 +3,55 @@ import CommandAPI
 import ImageIO
 import SwiftUI
 
-@MainActor public final class HistoryPanel: NSObject, NSWindowDelegate {
+@MainActor public final class HistoryPanel {
+    private let host: PanelHost
     private let actions: HistoryActions
-    private var panel: KeyPanel?
     private var model: HistoryModel?
 
-    public init(_ actions: HistoryActions) { self.actions = actions }
+    public init(_ host: PanelHost, _ actions: HistoryActions) {
+        self.host = host
+        self.actions = actions
+    }
 
-    /// The notice explains why new copies aren’t being saved.
-    public func show(_ invocation: Invocation, notice: String?, deleting: Bool = false) {
-        if panel != nil {
-            hide()
-            if !deleting { return }
-        }
+    /// Opens the panel or closes the open one, but always opens it for `deleting`. The notice explains why new copies
+    /// aren’t being saved.
+    public func toggle(_ invocation: Invocation, notice: String?, deleting: Bool = false) {
+        if host.isOpen(self), !deleting { return hide() }
         guard let window = KeyPanel.make(on: invocation.display) else { return }
         let model = HistoryModel(actions, invocation: invocation) { [weak self] in self?.hide() }
         let settings = { [weak self] in
             self?.hide()
             self?.actions.settings()
         }
-        window.delegate = self
         window.openSettings = settings
         window.onKey = { [weak window] event in
             guard let window else { return false }
             return Self.handle(event, in: window, model)
         }
-        panel = window
+        host.open(
+            self, window, content: HistoryView(model: model, notice: notice, settings: settings),
+            shortcut: { [weak window] event in
+                guard let window, let key = Self.key(for: event, in: window, model) else { return false }
+                // An unfinished conversion blocks the action, but the global shortcut must not run instead.
+                if window.editor?.hasMarkedText() != true { Task { await model.handle(key) } }
+                return true
+            },
+            closed: { [weak self] in
+                model.dismiss()
+                self?.model = nil
+            })
         self.model = model
-        window.present(HistoryView(model: model, notice: notice, settings: settings))
         Task {
             if deleting { await model.handle(.deleteEntries) } else { await model.reload() }
         }
     }
 
-    public func hide() {
-        let old = panel
-        panel = nil
-        model?.dismiss()
-        model = nil
-        old?.delegate = nil
-        old?.orderOut(nil)
-        old?.contentView = nil
-    }
+    private func hide() { host.close(self) }
 
     /// Shows entries recorded while the panel is open.
     public func refresh() {
         guard let model, model.mode == .list else { return }
         Task { await model.reload() }
-    }
-
-    public func windowDidResignKey(_ notification: Notification) { hide() }
-
-    /// Global shortcuts never reach the panel as key events, so they arrive here as a Carbon key and modifiers.
-    public func handle(key: UInt32, modifiers: UInt32) -> Bool {
-        guard let panel, let model, let event = KeyPanel.event(key: key, modifiers: modifiers),
-            let key = Self.key(for: event, in: panel, model)
-        else { return false }
-        // An unfinished conversion blocks the action, but the global shortcut must not run instead.
-        if panel.editor?.hasMarkedText() != true { Task { await model.handle(key) } }
-        return true
     }
 
     private static func handle(_ event: NSEvent, in window: KeyPanel, _ model: HistoryModel) -> Bool {

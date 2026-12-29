@@ -203,6 +203,56 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(reading.visibleRect.minY, line)
     }
 
+    @MainActor func testPanelHost() throws {
+        final class Owner {}
+        let host = PanelHost(), first = Owner(), second = Owner()
+        var closed = [String](), keys = [String]()
+        func open(_ name: String, _ owner: Owner, question: Bool = false) throws {
+            let window = try XCTUnwrap(KeyPanel.make(on: 0))
+            window.alphaValue = 0
+            host.open(
+                owner, window, content: EmptyView(), question: question,
+                shortcut: { _ in
+                    keys.append(name)
+                    return true
+                },
+                closed: {
+                    closed.append(name)
+                    // 閉じた後の後片付けは、次に開いたパネルに触れない
+                    host.close(owner)
+                })
+        }
+        let key = UInt32(kVK_ANSI_X), command = UInt32(cmdKey)
+        XCTAssertFalse(host.handle(key: key, modifiers: command))
+
+        try open("A", first)
+        try open("B", second)
+        XCTAssertEqual(closed, ["A"])
+        host.close(first)
+        XCTAssertFalse(host.isOpen(first))
+        XCTAssertTrue(host.isOpen(second))
+        XCTAssertTrue(host.handle(key: key, modifiers: command))
+        XCTAssertEqual(keys, ["B"])
+
+        // コマンド自身が開閉するパネルは残し、ほかは閉じる
+        host.close(unless: second)
+        XCTAssertTrue(host.isOpen(second))
+        host.close(unless: nil)
+        XCTAssertEqual(closed, ["A", "B"])
+        XCTAssertFalse(host.handle(key: key, modifiers: command))
+        XCTAssertEqual(keys, ["B"])
+
+        // 質問は、別のコマンドでは閉じず、次のパネルが開くと閉じる
+        try open("C", first, question: true)
+        host.close(unless: nil)
+        XCTAssertTrue(host.isOpen(first))
+        try open("D", first)
+        XCTAssertEqual(closed, ["A", "B", "C"])
+        XCTAssertTrue(host.isOpen(first))
+        host.close(first)
+        XCTAssertEqual(closed, ["A", "B", "C", "D"])
+    }
+
     @MainActor func testPanelReturnsFocus() throws {
         let settings = SettingsPanel(
             contentRect: CGRect(x: 0, y: 0, width: 80, height: 40), styleMask: [.titled, .nonactivatingPanel],
