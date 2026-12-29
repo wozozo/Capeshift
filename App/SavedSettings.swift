@@ -6,7 +6,7 @@ import SettingsBridge
 /// The saved settings, and the problems with reading them.
 @MainActor final class SavedSettings {
     /// Audio is changed together with shortcuts, but never synced.
-    let store = Store(journaled: Set(SyncProfile.Section.allCases.flatMap(\.files)).union(["audio"]))
+    let store = Store(synced: Set(SyncProfile.Section.allCases.flatMap(\.files)), local: ["audio"])
     private(set) var issues = [String]()
 
     /// Undoes an interrupted change. Call it before anything is read. Returns whether the files can be trusted.

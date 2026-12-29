@@ -3,17 +3,21 @@ import Foundation
 
 public struct Store {
     private let directory: URL
+    private let synced: Set<String>
+    /// The names that a transaction may change, and that recovery accepts.
     private let journaled: Set<String>
     /// The names that the open transaction can restore, only in the store that it passes on.
     private var restorable: Set<String>?
 
-    /// `journaled` has the settings that transactions may change, besides the ones that sync itself needs. It has to
-    /// keep the names from earlier versions, which can leave an interrupted transaction.
+    /// `synced` has the settings that sync may change, besides the ones it needs itself. `local` has others that are
+    /// saved together. Both have to keep the names from earlier versions, which can leave an interrupted transaction.
     public init(
-        directory: URL = URL.applicationSupportDirectory.appending(path: "Capeshift"), journaled: Set<String> = []
+        directory: URL = URL.applicationSupportDirectory.appending(path: "Capeshift"), synced: Set<String> = [],
+        local: Set<String> = []
     ) {
         self.directory = directory
-        self.journaled = journaled.union(Self.firstNames)
+        self.synced = synced.union(Self.firstNames)
+        journaled = self.synced.union(local)
     }
 
     private struct Header: Decodable { let version: Int }
@@ -125,7 +129,7 @@ extension Store {
         if history.first?.profile != profile {
             try backups.save([Backup(id: Date(), profile: profile)] + history.prefix(4), as: "settings")
         }
-        try saveTogether(journaled.sorted(), commit)
+        try saveTogether(synced.sorted(), commit)
     }
 
     /// Saves the named settings together. If `commit` fails, all of them stay as they were.

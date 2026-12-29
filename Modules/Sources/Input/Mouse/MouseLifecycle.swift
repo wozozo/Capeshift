@@ -37,7 +37,13 @@ struct MouseLifecycle: Equatable {
             holds.insert(hold)
             return stop()
         case .release(let hold):
-            return holds.remove(hold) == nil ? nil : resume(for: purpose)
+            guard holds.remove(hold) != nil else { return nil }
+            switch hold {
+            // The mouse may have changed meanwhile, so another attempt can succeed.
+            case .asleep, .sessionInactive, .locked: holds.remove(.failed)
+            default: break
+            }
+            return resume(for: purpose)
         case .start:
             holds.subtract([.stopped, .failed])
             return holds.isEmpty ? start() : nil

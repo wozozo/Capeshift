@@ -48,12 +48,12 @@ final class MouseTests: XCTestCase {
         _ = run([(.start, .start), (.finished(.temporary), nil), (.stop, nil), (.retry, .start)], for: .restore)
         _ = run([(.start, .start), (.stop, .stop), (.finished(.temporary), nil), (.retry, .start)], for: .restore)
 
-        // 一時的な失敗は次の機会に、それ以外は利用者が始めるまで待つ
+        // 一時的な失敗は次の機会に、それ以外はスリープやロックが終わるか、利用者が始めるまで待つ
         _ = run([(.start, .start), (.finished(.temporary), nil), (.retry, .start)])
         _ = run(
             [
                 (.start, .start), (.finished(.permanent), nil), (.retry, nil), (.hold(.locked), nil),
-                (.release(.locked), nil), (.start, .start),
+                (.release(.locked), .start), (.finished(.permanent), nil), (.start, .start),
             ])
 
         // オフのままでも、利用者はマウスの状態を読める。読んだ後や終了中には動き出さない
