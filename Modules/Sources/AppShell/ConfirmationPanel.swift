@@ -73,6 +73,15 @@ import SwiftUI
     }
 }
 
+/// Tells a click on a new screen from the second click of a double-click on the one before it.
+struct DoubleClickGuard {
+    private let opened: Date
+
+    init(opened: Date = .now) { self.opened = opened }
+
+    func accepts(at date: Date = .now) -> Bool { date.timeIntervalSince(opened) > NSEvent.doubleClickInterval }
+}
+
 struct ConfirmationView: View {
     let message: String
     let action: String
@@ -80,6 +89,7 @@ struct ConfirmationView: View {
     let confirms: Bool
     let accept: () -> Void
     let cancel: () -> Void
+    @State private var clicks = DoubleClickGuard()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -88,21 +98,23 @@ struct ConfirmationView: View {
             Button(action: cancel) {
                 PaletteRow(title: "Cancel", symbol: "arrow.uturn.backward", active: !confirms)
             }
-            Button(action: accept) { PaletteRow(title: action, symbol: symbol, active: confirms) }
+            Button { if clicks.accepts() { accept() } } label: {
+                PaletteRow(title: action, symbol: symbol, active: confirms)
+            }
             Spacer(minLength: 0)
         }.buttonStyle(.plain).padding(8)
+            .onChange(of: message) { clicks = DoubleClickGuard() }
     }
 }
 
 private struct ConfirmationPanelView: View {
     @ObservedObject var model: ConfirmationModel
     let confirmation: Confirmation
-    @State private var opened = Date.now
 
     var body: some View {
         ConfirmationView(
             message: confirmation.message, action: confirmation.action, symbol: "checkmark",
-            confirms: model.confirms, accept: accept, cancel: { model.finish(false) })
+            confirms: model.confirms, accept: { model.finish(true) }, cancel: { model.finish(false) })
             .overlay(alignment: .bottomTrailing) { operations }
             .modifier(PalettePanel())
     }
@@ -122,10 +134,5 @@ private struct ConfirmationPanelView: View {
                 }
             }
         }.modifier(PaletteBar())
-    }
-
-    /// The second click of a double-click in the palette may land here.
-    private func accept() {
-        if Date.now.timeIntervalSince(opened) > NSEvent.doubleClickInterval { model.finish(true) }
     }
 }

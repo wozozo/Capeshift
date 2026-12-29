@@ -280,34 +280,135 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(try store.load("snippets", default: ""), "before")
     }
 
-    @MainActor func testSyncSections() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    func testSharedSettings() throws {
+        let work = Destination.profile("Profile 1"), personal = Destination.profile("Default")
+        var mac = BrowserPreferences()
+        mac.profiles = [.init(directory: "Default", name: "Personal"), .init(directory: "Profile 1", name: "Work")]
+        mac.fallback = work
+        mac.shown = [.safari, work]
+        mac.rules = [BrowserRule(destination: personal, conditions: [.init(kind: .domain, pattern: "example.com")])]
+        let shared = mac.shared
+        XCTAssertEqual(shared.fallback, .named("Work"))
+        XCTAssertEqual(try mac.applying(shared), mac)
+
+        // The same directory is another account on this Mac.
+        var other = BrowserPreferences()
+        other.profiles = [.init(directory: "Default", name: "Work")]
+        other = try other.applying(shared)
+        XCTAssertEqual(other.fallback, personal)
+        XCTAssertEqual(other.rules[0].destination, .named("Personal"))
+        XCTAssertEqual(other.attempts(.named("Personal")), [personal, .safari])
+        XCTAssertEqual(other.shared, shared)
+        other.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 7", name: "Personal")])
+        XCTAssertEqual(other.rules[0].destination, .profile("Profile 7"))
+        // Losing Chrome must not change what other Macs get.
+        other.setProfiles([])
+        XCTAssertEqual(other.shared, shared)
+
+        // Two profiles with the same name can’t be told apart, except for a choice already made here.
+        var twins = mac
+        twins.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 1", name: "Work")])
+        XCTAssertEqual(try twins.applying(twins.shared), twins)
+        twins.fallback = .safari
+        XCTAssertEqual(try twins.applying(shared).fallback, .named("Work"))
+        // Another Mac shows the name once, and adding a choice there keeps both here.
+        twins.shown = [work, personal]
+        XCTAssertEqual(twins.shared.shown, [.named("Work")])
+        var added = twins.shared
+        added.shown?.append(.safari)
+        XCTAssertEqual(try twins.applying(added).shown, [work, personal, .safari])
+        var unsafe = shared
+        unsafe.fallback = work
+        XCTAssertThrowsError(try mac.applying(unsafe))
+
+        // Turning a feature on needs access on each Mac, so that stays.
+        var snippets = SnippetPreferences()
+        snippets.enabled = true
+        snippets.snippets = [Snippet(name: "A", text: "a", keyword: ";a")]
+        XCTAssertFalse(try SnippetPreferences().applying(snippets.shared).enabled)
+        XCTAssertEqual(try SnippetPreferences().applying(snippets.shared).snippets, snippets.snippets)
+        snippets.snippets.append(Snippet(name: "B", text: "b", keyword: ";ab"))
+        XCTAssertThrowsError(try SnippetPreferences().applying(snippets.shared))
+        var remaps = RemapPreferences()
+        remaps.enabled = true
+        remaps.rules.removeLast()
+        XCTAssertFalse(try RemapPreferences().applying(remaps.shared).enabled)
+        XCTAssertEqual(try RemapPreferences().applying(remaps.shared).rules, remaps.rules)
+        remaps.rules.append(remaps.rules[0])
+        XCTAssertThrowsError(try RemapPreferences().applying(remaps.shared))
+        // Whether to send text to a provider is up to each Mac.
+        var assistant = AssistantPreferences(), commands = AICommandPreferences()
+        assistant.enabled = true
+        assistant.defaultModel = ModelChoice(id: "a", name: "A", effort: nil)
+        assistant.models["text.summarize"] = ModelChoice(id: "b", name: "B", effort: "high")
+        commands.commands = [AICommand(name: "Fix", prompt: "Fix it.")]
+        let value = try SyncValue(SharedAssistant(assistant, commands))
+        let (models, prompts) = try value.decode(SharedAssistant.self).applying(to: AssistantPreferences())
+        XCTAssertFalse(models.enabled)
+        XCTAssertEqual(models.defaultModel, assistant.defaultModel)
+        XCTAssertEqual(models.models, assistant.models)
+        XCTAssertEqual(prompts, commands)
+        XCTAssertEqual(
+            try SyncValue(SharedAssistant(assistant, AICommandPreferences())).changes(to: value), "1 added")
+        commands.commands.append(commands.commands[0])
+        XCTAssertThrowsError(try SharedAssistant(assistant, commands).applying(to: assistant))
+        // Versions without AI commands accept their keys, and keep them for the other Macs.
+        let item = prompts.commands[0].candidate.id
+        let key = try XCTUnwrap(AICommand.syncedKeyID(for: item))
+        XCTAssertEqual(key, "command:ai.\(prompts.commands[0].id)")
+        XCTAssertEqual(AICommand.candidateID(forSyncedKey: key), item)
+        XCTAssertNoThrow(try SyncProfile(shortcuts: [key: .init(key: 1, modifiers: 256)]).validate())
+        XCTAssertNil(AICommand.syncedKeyID(for: "shortcut:A"))
+        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:text.translate"))
+        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:ai.x"))
+    }
+}
+
+/// Macs that each choose what to sync.
+@MainActor final class SectionSyncTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private var mine: SyncValue!
+    private var theirs: SyncValue!
+    private var edited: SyncValue!
+
+    override func setUp() async throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        func profile(_ engine: String) -> SyncProfile {
-            SyncProfile(search: .init(mode: "always", engine: engine, keywords: [:], startInEnglish: false),
-                        shortcuts: [:])
+        mine = try snippets("a")
+        theirs = try snippets("b", "c")
+        edited = try snippets("a", "d")
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    private func profile(_ engine: String) -> SyncProfile {
+        SyncProfile(search: .init(mode: "always", engine: engine, keywords: [:], startInEnglish: false),
+                    shortcuts: [:])
+    }
+
+    private func settle(_ sync: SettingsSync) async throws {
+        for _ in 0..<500 where sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(sync.busy)
+        XCTAssertNil(sync.problem, sync.problem ?? "")
+    }
+
+    private func check(_ macs: Mac...) async throws {
+        for mac in macs {
+            mac.sync.check()
+            try await settle(mac.sync)
         }
-        func settle(_ sync: SettingsSync) async throws {
-            for _ in 0..<500 where sync.busy { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertFalse(sync.busy)
-            XCTAssertNil(sync.problem, sync.problem ?? "")
-        }
-        func check(_ macs: Mac...) async throws {
-            for mac in macs {
-                mac.sync.check()
-                try await settle(mac.sync)
-            }
-        }
-        func snippets(_ names: String...) throws -> SyncValue {
-            try SyncValue(["snippets": names.map { ["id": $0, "name": $0] }])
-        }
-        func start(_ name: String, _ value: SyncValue) -> Mac {
-            var start = profile("google")
-            start.features[.snippets] = value
-            return Mac(start, Store(directory: root.appending(path: name)))
-        }
-        let mine = try snippets("a"), theirs = try snippets("b", "c"), edited = try snippets("a", "d")
+    }
+
+    private func snippets(_ names: String...) throws -> SyncValue {
+        try SyncValue(["snippets": names.map { ["id": $0, "name": $0] }])
+    }
+
+    private func start(_ name: String, _ value: SyncValue) -> Mac {
+        var start = profile("google")
+        start.features[.snippets] = value
+        return Mac(start, Store(directory: root.appending(path: name)))
+    }
+
+    func testChoosingSections() async throws {
         let one = start("One", mine), two = start("Two", theirs)
         let shared = root.appending(path: "Sections")
         func latest() throws -> SyncProfile {
@@ -394,8 +495,10 @@ final class SyncTests: XCTestCase {
         let upgraded = try SyncFolder(url: old).coordinated().revisions.first { $0.writer != writer }
         XCTAssertEqual(upgraded?.version, 2)
         XCTAssertEqual(upgraded?.profile.features[.snippets], mine)
+    }
 
-        // From here, five Macs share one folder. The first three sync snippets.
+    func testConflictsBetweenDifferentSections() async throws {
+        // Five Macs share one folder. The first three sync snippets.
         let team = root.appending(path: "Team"), devices = team.appending(path: "devices")
         var macs = [Mac]()
         for index in 0..<5 {
@@ -463,7 +566,9 @@ final class SyncTests: XCTestCase {
         try await settle(writer1.sync)
         try await check(writer1, writer2)
         XCTAssertEqual(try head().features[.snippets], mine)
+    }
 
+    func testTurningSectionsOff() async throws {
         // Turning a section off again takes back what wasn’t written yet.
         let secret = start("Secret", mine), place = root.appending(path: "Place")
         secret.profile.features[.quicklinks] = theirs
@@ -506,89 +611,6 @@ final class SyncTests: XCTestCase {
         try await settle(late.sync)
         XCTAssertEqual(late.profile.features[.snippets], edited)
         XCTAssertEqual(late.profile.features[.quicklinks], theirs)
-    }
-
-    func testSharedSettings() throws {
-        let work = Destination.profile("Profile 1"), personal = Destination.profile("Default")
-        var mac = BrowserPreferences()
-        mac.profiles = [.init(directory: "Default", name: "Personal"), .init(directory: "Profile 1", name: "Work")]
-        mac.fallback = work
-        mac.shown = [.safari, work]
-        mac.rules = [BrowserRule(destination: personal, conditions: [.init(kind: .domain, pattern: "example.com")])]
-        let shared = mac.shared
-        XCTAssertEqual(shared.fallback, .named("Work"))
-        XCTAssertEqual(try mac.applying(shared), mac)
-
-        // The same directory is another account on this Mac.
-        var other = BrowserPreferences()
-        other.profiles = [.init(directory: "Default", name: "Work")]
-        other = try other.applying(shared)
-        XCTAssertEqual(other.fallback, personal)
-        XCTAssertEqual(other.rules[0].destination, .named("Personal"))
-        XCTAssertEqual(other.attempts(.named("Personal")), [personal, .safari])
-        XCTAssertEqual(other.shared, shared)
-        other.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 7", name: "Personal")])
-        XCTAssertEqual(other.rules[0].destination, .profile("Profile 7"))
-        // Losing Chrome must not change what other Macs get.
-        other.setProfiles([])
-        XCTAssertEqual(other.shared, shared)
-
-        // Two profiles with the same name can’t be told apart, except for a choice already made here.
-        var twins = mac
-        twins.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 1", name: "Work")])
-        XCTAssertEqual(try twins.applying(twins.shared), twins)
-        twins.fallback = .safari
-        XCTAssertEqual(try twins.applying(shared).fallback, .named("Work"))
-        // Another Mac shows the name once, and adding a choice there keeps both here.
-        twins.shown = [work, personal]
-        XCTAssertEqual(twins.shared.shown, [.named("Work")])
-        var added = twins.shared
-        added.shown?.append(.safari)
-        XCTAssertEqual(try twins.applying(added).shown, [work, personal, .safari])
-        var unsafe = shared
-        unsafe.fallback = work
-        XCTAssertThrowsError(try mac.applying(unsafe))
-
-        // Turning a feature on needs access on each Mac, so that stays.
-        var snippets = SnippetPreferences()
-        snippets.enabled = true
-        snippets.snippets = [Snippet(name: "A", text: "a", keyword: ";a")]
-        XCTAssertFalse(try SnippetPreferences().applying(snippets.shared).enabled)
-        XCTAssertEqual(try SnippetPreferences().applying(snippets.shared).snippets, snippets.snippets)
-        snippets.snippets.append(Snippet(name: "B", text: "b", keyword: ";ab"))
-        XCTAssertThrowsError(try SnippetPreferences().applying(snippets.shared))
-        var remaps = RemapPreferences()
-        remaps.enabled = true
-        remaps.rules.removeLast()
-        XCTAssertFalse(try RemapPreferences().applying(remaps.shared).enabled)
-        XCTAssertEqual(try RemapPreferences().applying(remaps.shared).rules, remaps.rules)
-        remaps.rules.append(remaps.rules[0])
-        XCTAssertThrowsError(try RemapPreferences().applying(remaps.shared))
-        // Whether to send text to a provider is up to each Mac.
-        var assistant = AssistantPreferences(), commands = AICommandPreferences()
-        assistant.enabled = true
-        assistant.defaultModel = ModelChoice(id: "a", name: "A", effort: nil)
-        assistant.models["text.summarize"] = ModelChoice(id: "b", name: "B", effort: "high")
-        commands.commands = [AICommand(name: "Fix", prompt: "Fix it.")]
-        let value = try SyncValue(SharedAssistant(assistant, commands))
-        let (models, prompts) = try value.decode(SharedAssistant.self).applying(to: AssistantPreferences())
-        XCTAssertFalse(models.enabled)
-        XCTAssertEqual(models.defaultModel, assistant.defaultModel)
-        XCTAssertEqual(models.models, assistant.models)
-        XCTAssertEqual(prompts, commands)
-        XCTAssertEqual(
-            try SyncValue(SharedAssistant(assistant, AICommandPreferences())).changes(to: value), "1 added")
-        commands.commands.append(commands.commands[0])
-        XCTAssertThrowsError(try SharedAssistant(assistant, commands).applying(to: assistant))
-        // Versions without AI commands accept their keys, and keep them for the other Macs.
-        let item = prompts.commands[0].candidate.id
-        let key = try XCTUnwrap(AICommand.syncedKeyID(for: item))
-        XCTAssertEqual(key, "command:ai.\(prompts.commands[0].id)")
-        XCTAssertEqual(AICommand.candidateID(forSyncedKey: key), item)
-        XCTAssertNoThrow(try SyncProfile(shortcuts: [key: .init(key: 1, modifiers: 256)]).validate())
-        XCTAssertNil(AICommand.syncedKeyID(for: "shortcut:A"))
-        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:text.translate"))
-        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:ai.x"))
     }
 }
 
