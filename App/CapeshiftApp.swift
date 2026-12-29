@@ -20,6 +20,7 @@ import Overlay
 import Preferences
 import Quicklinks
 import RaycastImport
+import SettingsBridge
 import Snippets
 import SwiftUI
 import SystemCommands
@@ -54,18 +55,17 @@ struct CapeshiftApp: App {
     private let store = Store()
     private var routes = [String: String]()
     private lazy var sync = SettingsSync(
-        store: store, read: { [unowned self] in try self.localProfile($0) },
-        validate: { profile in
-            if let search = profile.search { _ = try SearchPreferences(search) }
-            for key in (profile.shortcuts ?? [:]).values { _ = try key.shortcut() }
-            _ = try SyncedFeatures(profile, over: SyncedFeatures())
-        }, route: { [unowned self] in AICommand.candidateID(forSyncedKey: $0) ?? self.routes[$0] },
-        label: { (try? $0.shortcut().label) ?? "Unavailable" },
-        occupied: { [unowned self] in
-            keys.recording != nil || remapper.recording || library.editing || quicklinks.editing
-                || browsers?.editing == true || aiCommands?.editing == true
-        },
-        apply: { [unowned self] profile, commit in try self.apply(profile, commit: commit) })
+        store: store, read: { [unowned self] in try synced.read($0) },
+        validate: { [unowned self] in try synced.validate($0) }, route: { [unowned self] in synced.route($0) },
+        label: { (try? $0.shortcut().label) ?? "Unavailable" }, occupied: { [unowned self] in synced.editing },
+        apply: { [unowned self] profile, commit in
+            try synced.apply(profile, commit: commit)
+            // Only now, because the keys above are replaced last.
+            if profile.sections.contains(.assistant) { keys.updateTargets(shortcutTargets) }
+            palette.refresh(warning: shortcutWarning)
+        })
+    /// Set once every feature it covers has started, which is before sync starts.
+    private var synced: SyncedSections!
     private let camera = Camera()
     private let editor = AnnotationEditor()
     private let overlay = OverlayController()
@@ -377,7 +377,7 @@ struct CapeshiftApp: App {
             save: { [weak self, store] in
                 try store.save($0, as: "shortcuts")
                 self?.audio.remember(Set($0.keys))
-                self?.sync.changed()
+                self?.sync.changed(.shortcuts)
             },
             saveDisabled: { [weak self, store, launcher] next in
                 try store.save(next, as: "disabled")
@@ -428,7 +428,7 @@ struct CapeshiftApp: App {
         }
         remapper = Remapper(remaps, monitor: monitor) { [weak self, store] in
             try store.save($0, as: "remaps")
-            self?.sync.changed()
+            self?.sync.changed(.remaps)
         }
         remapper.onFailure = { [weak self] message in self?.desktop.notice(message, error: true) }
         remapper.restore()
@@ -521,6 +521,7 @@ struct CapeshiftApp: App {
         let openedAtLogin = NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         startBrowsers()
+        startSyncedSections()
         desktop.open = { [weak self] id in
             guard let self else { return }
             if monitor.cleaning && id == "system.lock" {
@@ -608,7 +609,7 @@ struct CapeshiftApp: App {
             preferences, issue: issue, reserved: { [launcher] in launcher.preferences.reservedWords }
         ) { [weak self, store] in
             try store.save($0, as: "quicklinks")
-            self?.sync.changed()
+            self?.sync.changed(.quicklinks)
         }
     }
 
@@ -634,7 +635,7 @@ struct CapeshiftApp: App {
         }
         library = SnippetLibrary(preferences, issue: issue) { [weak self, store] in
             try store.save($0, as: "snippets")
-            self?.sync.changed()
+            self?.sync.changed(.snippets)
         }
         paster = SnippetPaster(watcher: watcher) { [weak self] in self?.desktop.notice($0, error: $1) }
         paster.cleaning = { [weak monitor] in monitor?.cleaning == true }
@@ -672,7 +673,7 @@ struct CapeshiftApp: App {
         }
         assistant = Assistant(preferences, issue: issue) { [weak self, store] in
             try store.save($0, as: "assistant")
-            self?.sync.changed()
+            self?.sync.changed(.assistant)
         }
         chats = ChatLibrary(assistant, files: ChatFiles())
         chats.changed = { [weak self] in self?.sync.chatsChanged() }
@@ -713,11 +714,12 @@ struct CapeshiftApp: App {
                         try $0.save(shortcuts, as: "shortcuts")
                     }
                 }
-                self?.sync.changed()
+                self?.sync.changed(.assistant)
+                self?.sync.changed(.shortcuts)
             }
         ) { [weak self, store] in
             try store.save($0, as: "ai-commands")
-            self?.sync.changed()
+            self?.sync.changed(.assistant)
         }
         aiCommands.changed = { [weak self] in
             guard let self else { return }
@@ -744,13 +746,21 @@ struct CapeshiftApp: App {
         }
         let router = BrowserRouter(preferences) { [weak self, store] in
             try store.save($0, as: "browsers")
-            self?.sync.changed()
+            self?.sync.changed(.browsers)
         }
         router.notice = { [weak self] in self?.desktop.notice($0, error: true) }
         router.asking = { [weak self] in self?.desktop.keepSettingsInFront($0) }
         browsers = router
         for link in earlyLinks { router.receive(link.urls, source: link.source, choosing: link.choosing) }
         earlyLinks = []
+    }
+
+    private func startSyncedSections() {
+        guard let browsers else { return }
+        synced = SyncedSections(
+            store, keys: keys, launcher: launcher, snippets: library, quicklinks: quicklinks, remapper: remapper,
+            browsers: browsers, assistant: assistant, aiCommands: aiCommands, routes: { [unowned self] in routes },
+            retired: { [unowned self] in sync.retiredBindings })
     }
 
     private func updateExpander() {
@@ -1030,91 +1040,13 @@ struct CapeshiftApp: App {
         }
         try store.save(preferences, as: "search")
         launcher.preferences = preferences
-        sync.changed()
+        sync.changed(.search)
     }
 
     private static var magnetShortcuts: HotKeys.Bindings {
         WindowLayout.magnetKeys.compactMapValues {
             try? SyncProfile.Key(key: $0.key, modifiers: $0.modifiers).shortcut()
         }
-    }
-
-    private func localProfile(_ sections: Set<SyncProfile.Section>) throws -> SyncProfile {
-        // Read only what is synced, so that another unreadable file doesn’t stop it.
-        var profile = try SyncedFeatures(store, sections).shared(sections)
-        if sections.contains(.search) {
-            let search = try store.load("search", default: SearchPreferences())
-            try search.validate()
-            profile.search = search.shared
-        }
-        if sections.contains(.shortcuts) {
-            let bindings = try store.load("shortcuts", default: HotKeys.defaults)
-            // The keys of AI commands are shared even if a command isn’t here, so that deleting one frees its key.
-            var paths = routes
-            for path in bindings.keys { if let id = AICommand.syncedKeyID(for: path) { paths[id] = path } }
-            profile.shortcuts = paths.compactMapValues { path in
-                bindings[path].map { SyncProfile.Key(key: $0.key, modifiers: $0.modifiers) }
-            }
-        }
-        return profile
-    }
-
-    /// Saves every section of the profile together, then updates the features.
-    private func apply(_ profile: SyncProfile, commit: ((Store) throws -> Void) throws -> Void) throws {
-        guard let browsers, let assistant, let aiCommands else { throw CommandAPI.Failure.message("Capeshift is still starting. Try again.") }
-        let search = try profile.search.map { try SearchPreferences($0) }
-        var bindings = HotKeys.Bindings()
-        if let shortcuts = profile.shortcuts {
-            bindings = try store.load("shortcuts", default: HotKeys.defaults)
-            for (path, old) in sync.retiredBindings where keys.target(path) == nil {
-                if bindings[path]?.key == old.key && bindings[path]?.modifiers == old.modifiers {
-                    bindings[path] = nil
-                }
-            }
-            for (id, path) in routes { bindings[path] = try shortcuts[id]?.shortcut() }
-            for path in bindings.keys where AICommand.syncedKeyID(for: path) != nil { bindings[path] = nil }
-            for (id, key) in shortcuts {
-                if let path = AICommand.candidateID(forSyncedKey: id) { bindings[path] = try key.shortcut() }
-            }
-        }
-        let current = SyncedFeatures(
-            disabled: keys.disabled, snippets: library.preferences, quicklinks: quicklinks.preferences, remaps: remapper.preferences,
-            browsers: browsers.preferences, assistant: assistant.preferences, aiCommands: aiCommands.preferences)
-        let features = try SyncedFeatures(profile, over: current)
-        let sections = profile.sections
-        // Each one updates only after the settings are saved, so a failure leaves all of them unchanged.
-        var updates = [(() throws -> Void) throws -> Void]()
-        let disabled = sections.contains(.colorPicker) ? features.disabled : nil
-        if sections.contains(.shortcuts) || disabled != nil {
-            let incoming = sections.contains(.shortcuts) ? bindings : nil
-            updates.append { [keys] in try keys!.replaceBindings(incoming, disabled: disabled, commit: $0) }
-        }
-        if sections.contains(.snippets) { updates.append { [library] in try library!.replace(features.snippets, commit: $0) } }
-        if sections.contains(.quicklinks) {
-            updates.append { [quicklinks] in try quicklinks!.replace(features.quicklinks, commit: $0) }
-        }
-        if sections.contains(.remaps) { updates.append { [remapper] in try remapper!.replace(features.remaps, commit: $0) } }
-        if sections.contains(.browsers) { updates.append { try browsers.replace(features.browsers, commit: $0) } }
-        if sections.contains(.assistant) {
-            updates.append { try assistant.replace(features.assistant, commit: $0) }
-            updates.append { try aiCommands.replace(features.aiCommands, commit: $0) }
-        }
-        func run(_ updates: ArraySlice<(() throws -> Void) throws -> Void>, _ save: () throws -> Void) throws {
-            guard let update = updates.first else { return try save() }
-            try update { try run(updates.dropFirst(), save) }
-        }
-        try run(updates[...]) {
-            try commit { store in
-                if let search { try store.save(search, as: "search") }
-                if sections.contains(.shortcuts) { try store.save(bindings, as: "shortcuts") }
-                try features.save(sections, to: store)
-            }
-        }
-        if let disabled { launcher.disabled = disabled }
-        if let search { launcher.preferences = search }
-        // Only now, because the keys above are replaced last.
-        if sections.contains(.assistant) { keys.updateTargets(shortcutTargets) }
-        palette.refresh(warning: shortcutWarning)
     }
 
     private func trigger(_ id: String, fromMenu: Bool = false) {
@@ -1177,45 +1109,6 @@ struct CapeshiftApp: App {
             desktop.notice(error.localizedDescription, error: true)
         }
         return false
-    }
-}
-
-private extension SyncProfile.Key {
-    @MainActor func shortcut() throws -> Shortcut {
-        try Shortcut.synced(key: key, modifiers: modifiers)
-    }
-}
-
-private extension SearchPreferences.Mode {
-    var syncID: String {
-        switch self {
-        case .always: "always"
-        case .fallback: "fallback"
-        case .keyword: "keyword"
-        case .off: "off"
-        }
-    }
-}
-
-private extension SearchPreferences {
-    var shared: SyncProfile.Search {
-        .init(mode: mode.syncID, engine: engine.rawValue.lowercased(),
-              keywords: Dictionary(uniqueKeysWithValues: keywords.map { ($0.key.lowercased(), $0.value) }),
-              startInEnglish: startInEnglish)
-    }
-
-    init(_ shared: SyncProfile.Search) throws {
-        self.init()
-        guard let mode = Mode.allCases.first(where: { $0.syncID == shared.mode }),
-              let engine = WebSearch.allCases.first(where: { $0.rawValue.lowercased() == shared.engine }),
-              shared.keywords.count == WebSearch.allCases.count else {
-            throw CommandAPI.Failure.message("Unsupported search settings.")
-        }
-        self.mode = mode
-        self.engine = engine
-        startInEnglish = shared.startInEnglish
-        for item in WebSearch.allCases { keywords[item.rawValue] = shared.keywords[item.rawValue.lowercased()] }
-        try validate()
     }
 }
 
