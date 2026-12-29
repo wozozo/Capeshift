@@ -1,0 +1,612 @@
+import Carbon
+import CommandAPI
+import XCTest
+
+@testable import Assistant
+@testable import Browsers
+@testable import Clipboard
+@testable import Input
+@testable import Preferences
+@testable import Snippets
+@testable import SystemCommands
+
+final class SyncTests: XCTestCase {
+    @MainActor func testSettingsSync() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = root.appending(path: "Capeshift")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = SyncProfile.Key(key: 22, modifiers: UInt32(controlKey))
+        XCTAssertEqual(try Shortcut.synced(key: key.key, modifiers: key.modifiers).label, "⌃ 6")
+        XCTAssertThrowsError(try Shortcut.synced(key: 22, modifiers: 0))
+        XCTAssertEqual(try Shortcut.synced(key: UInt32(kVK_LeftArrow), modifiers: UInt32(cmdKey)).menuKey?.key, "\u{F702}")
+        func profile(_ engine: String) -> SyncProfile {
+            SyncProfile(search: .init(mode: "always", engine: engine, keywords: [:], startInEnglish: false),
+                        shortcuts: [:])
+        }
+        var a = profile("google")
+        a.shortcuts?["app:com.example.Editor"] = key
+        var b = profile("youtube")
+        var editorPath: String? = "/Applications/Editor.app"
+        let first = SettingsSync(store: Store(directory: root.appending(path: "A")),
+            read: { a.only($0) }, validate: { _ in }, route: { _ in editorPath }, label: { _ in "⌃ 6" },
+            occupied: { false }, apply: { value, commit in try commit { _ in }; a = value })
+        let store = Store(directory: root.appending(path: "B"))
+        func makeSecond() -> SettingsSync {
+            let sync = SettingsSync(store: store, read: { b.only($0) }, validate: { _ in },
+                route: { _ in nil }, label: { _ in "⌃ 6" }, occupied: { false },
+                apply: { value, commit in try commit { _ in }; b.search = value.search })
+            sync.automaticCheckDelay = .seconds(3600)
+            return sync
+        }
+        // Folder notifications would otherwise start checks between the steps below.
+        first.automaticCheckDelay = .seconds(3600)
+        var second = makeSecond()
+        func waitForSync(_ sync: SettingsSync, success: Bool = true) async throws {
+            for _ in 0..<500 where sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(sync.busy)
+            if success { XCTAssertNil(sync.problem, sync.problem ?? "") } else { XCTAssertNotNil(sync.problem) }
+        }
+        first.start()
+        second.start()
+        let empty = root.appending(path: "Empty")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
+        second.connect(empty)
+        try await waitForSync(second)
+        XCTAssertNotNil(second.waiting)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: empty.path).isEmpty)
+        second.cancelReview()
+        first.create(at: folder, preview: a)
+        try await waitForSync(first)
+        second.connect(folder)
+        try await waitForSync(second)
+        XCTAssertEqual(b.search?.engine, "youtube")
+        XCTAssertNotNil(second.decision)
+        second.setEditing(true)
+        XCTAssertNil(second.decision)
+        second.setEditing(false)
+        // A choice based on outdated settings must ask again instead of closing the dialog.
+        b.search = profile("bing").search
+        second.choose(try XCTUnwrap(second.decision?.choices.first))
+        try await waitForSync(second, success: false)
+        XCTAssertEqual(second.decision?.local, b)
+        XCTAssertFalse(second.connected)
+        second.choose(try XCTUnwrap(second.decision?.choices.first))
+        try await waitForSync(second)
+        XCTAssertEqual(b.search, a.search)
+        XCTAssertEqual(second.reservedBy(key), "app:com.example.Editor")
+        b.search = profile("duckduckgo").search
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.search, b.search)
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        a.search = profile("google").search
+        b.search = profile("youtube").search
+        first.check()
+        try await waitForSync(first)
+        second.check()
+        try await waitForSync(second)
+        second.postponeReview()
+        XCTAssertNotNil(second.review)
+        XCTAssertNil(second.decision)
+        second.settingsOpened()
+        XCTAssertNotNil(second.decision)
+        second.choose(nil)
+        try await waitForSync(second)
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.search, b.search)
+        let backup = try XCTUnwrap(second.backups.last)
+        b.search = profile("google").search
+        second.restore(backup, expecting: b)
+        try await waitForSync(second)
+        XCTAssertEqual(b.search, backup.profile.search)
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        let scan = try SyncFolder(url: folder).coordinated()
+        XCTAssertThrowsError(try SyncFolder(url: folder).create(scan.revisions[0]))
+        XCTAssertEqual(scan.revisions.count, 2)
+        let file = folder.appending(path: "devices/" + scan.revisions[0].writer + ".json")
+        let data = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        b.search = profile("duckduckgo").search
+        second.check()
+        try await waitForSync(second, success: false)
+        XCTAssertTrue(second.pending)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        try Data("{}".utf8).write(to: file)
+        XCTAssertThrowsError(try SyncFolder(url: folder).coordinated())
+        try data.write(to: file)
+        var clone = try store.load("sync-state", default: SyncState())
+        let original = clone.writer
+        clone.volume = "old"
+        clone.identifyVolume("new")
+        XCTAssertNotEqual(clone.writer, original)
+        XCTAssertEqual(clone.current?.revision.writer, clone.writer)
+        XCTAssertEqual(clone.current?.revision.clock[original], clone.current?.observed[original])
+        second = makeSecond()
+        second.start()
+        XCTAssertTrue(second.pending)
+        second.check()
+        try await waitForSync(second)
+        XCTAssertFalse(second.pending)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.search?.engine, "duckduckgo")
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        editorPath = "/Applications/Renamed.app"
+        a.shortcuts?.removeAll()
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        editorPath = nil
+        a.shortcuts?.removeAll()
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(first.reservedBy(key), "app:com.example.Editor")
+        editorPath = "/Applications/Renamed.app"
+        a.shortcuts?["app:com.example.Editor"] = .init(key: 23, modifiers: UInt32(controlKey))
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.shortcuts?["app:com.example.Editor"], key)
+        second.removeReservation("app:com.example.Editor")
+        try await waitForSync(second)
+        second.check()
+        try await waitForSync(second)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(a.shortcuts, [:])
+        let updated = try SyncFolder(url: folder).coordinated()
+        XCTAssertThrowsError(try SyncFolder(url: folder).coordinated(scan.revisions[0], expecting: scan))
+
+        // 会話は、選んだMacだけが、設定とは別に同期する
+        var exchanged = [URL](), refused = false
+        second.exchangeChats = { url in
+            exchanged.append(url)
+            if refused { throw Failure.message("No chats") }
+            return "Note"
+        }
+        func waitForChats() async throws {
+            for _ in 0..<500 where second.exchangingChats { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertFalse(second.syncsChats)
+        second.chatsChanged()
+        second.check()
+        try await waitForSync(second)
+        XCTAssertEqual(exchanged, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "chats").path))
+        second.setSyncsChats(true)
+        await Task.yield()
+        second.setSyncsChats(false)  // すぐ戻したら何も書かない
+        try await waitForChats()
+        XCTAssertEqual(exchanged, [])
+        second.setSyncsChats(true)
+        try await waitForChats()
+        XCTAssertEqual(exchanged.map(\.lastPathComponent), ["chats"])
+        XCTAssertEqual(second.chatNote, "Note")
+        // chats があっても、選んでいないMacの設定は同期できる。ほかの名前は今までどおり拒む
+        try FileManager.default.createDirectory(at: folder.appending(path: "chats"), withIntermediateDirectories: false)
+        first.check()
+        try await waitForSync(first)
+        XCTAssertEqual(try SyncFolder(url: folder).coordinated(), updated)
+        let copy = folder.appending(path: "chats 2")  // 二台が同時に作ったときの競合コピー
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+        XCTAssertNoThrow(try SyncFolder(url: folder).coordinated())
+        try FileManager.default.removeItem(at: copy)
+        let unknown = folder.appending(path: "other")
+        try FileManager.default.createDirectory(at: unknown, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try SyncFolder(url: folder).coordinated())
+        try FileManager.default.removeItem(at: unknown)
+        // 会話が失敗しても設定は同期し、設定が止まっても会話は同期する
+        refused = true
+        second.check()
+        try await waitForSync(second)
+        try await waitForChats()
+        XCTAssertEqual(second.chatNote, "No chats")
+        refused = false
+        let device = folder.appending(path: "devices/" + scan.revisions[0].writer + ".json")
+        let healthy = try Data(contentsOf: device)
+        try Data("{}".utf8).write(to: device)
+        exchanged = []
+        second.check()
+        try await waitForSync(second, success: false)
+        try await waitForChats()
+        XCTAssertEqual(exchanged.count, 1)
+        try healthy.write(to: device)
+        a.search = profile("google").search
+        first.check()
+        try await waitForSync(first)
+        b.search = profile("youtube").search
+        second.check()
+        try await waitForSync(second)
+        XCTAssertNotNil(second.review)
+        exchanged = []
+        second.check()
+        try await waitForChats()
+        XCTAssertEqual(exchanged.count, 1)
+        // 別の同期フォルダに入れ替わっていたら止める
+        let manifest = folder.appending(path: "manifest.json"), known = try Data(contentsOf: manifest)
+        try Data(#"{"version":1,"group":"\#(UUID())"}"#.utf8).write(to: manifest)
+        second.chatsChanged()
+        try await waitForChats()
+        XCTAssertEqual(exchanged.count, 1)
+        XCTAssertEqual(second.chatNote, "This is a different sync folder.")
+        try known.write(to: manifest)
+        // 選択はこのMacだけに残る
+        for file in try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path) {
+            let content = try String(contentsOf: folder.appending(path: "devices/" + file), encoding: .utf8)
+            XCTAssertFalse(content.contains("chats"))
+        }
+        let restarted = makeSecond()
+        restarted.start()
+        XCTAssertTrue(restarted.syncsChats)
+        second.choose(nil)
+        try await waitForSync(second)
+        second.setSyncsChats(false)
+        XCTAssertNil(second.chatNote)
+        let final = try SyncFolder(url: folder).coordinated()
+        second.disconnect()
+        first.disconnect()
+        XCTAssertEqual(try SyncFolder(url: folder).coordinated(), final)
+        try store.save("before", as: "search")
+
+        let directory = root.appending(path: "audio-local")
+        let local = Store(directory: directory)
+        try local.save("old", as: "audio")
+        try local.save(42, as: "shortcuts")
+        XCTAssertThrowsError(try local.saveAudio("new", shortcuts: "wrong"))
+        XCTAssertEqual(try local.load("audio", default: ""), "old")
+        try Data("{".utf8).write(to: directory.appending(path: "audio-bindings.json"))
+        _ = try local.loadAudioLabels(default: AudioLabels())
+        try local.save(AudioLabels(), as: "audio-bindings")
+
+        // A failed change restores every file. One interrupted in the first version leaves the newer files alone.
+        try store.save("before", as: "snippets")
+        XCTAssertThrowsError(try store.transaction(before: b) { store in
+            try store.save("after", as: "snippets")
+            throw Failure.invalid
+        })
+        try Data(#"{"files":{}}"#.utf8).write(to: root.appending(path: "B/sync-transaction.json"))
+        XCTAssertThrowsError(try store.save("during", as: "search"))
+        try store.save(MouseRecovery(), as: "mouse-recovery")
+        try store.recoverSync()
+        XCTAssertEqual(try store.load("search", default: "none"), "none")
+        XCTAssertEqual(try store.load("snippets", default: ""), "before")
+    }
+
+    @MainActor func testSyncSections() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func profile(_ engine: String) -> SyncProfile {
+            SyncProfile(search: .init(mode: "always", engine: engine, keywords: [:], startInEnglish: false),
+                        shortcuts: [:])
+        }
+        func settle(_ sync: SettingsSync) async throws {
+            for _ in 0..<500 where sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(sync.busy)
+            XCTAssertNil(sync.problem, sync.problem ?? "")
+        }
+        func check(_ macs: Mac...) async throws {
+            for mac in macs {
+                mac.sync.check()
+                try await settle(mac.sync)
+            }
+        }
+        func snippets(_ names: String...) throws -> SyncValue {
+            try SyncValue(["snippets": names.map { ["id": $0, "name": $0] }])
+        }
+        func start(_ name: String, _ value: SyncValue) -> Mac {
+            var start = profile("google")
+            start.features[.snippets] = value
+            return Mac(start, Store(directory: root.appending(path: name)))
+        }
+        let mine = try snippets("a"), theirs = try snippets("b", "c"), edited = try snippets("a", "d")
+        let one = start("One", mine), two = start("Two", theirs)
+        let shared = root.appending(path: "Sections")
+        func latest() throws -> SyncProfile {
+            let heads = try Revision.latest(SyncFolder(url: shared).coordinated().revisions)
+            XCTAssertEqual(heads.count, 1)
+            return heads[0].profile
+        }
+        one.sync.create(at: shared, preview: try one.sync.preview())
+        try await settle(one.sync)
+        two.sync.connect(shared)
+        try await settle(two.sync)
+        two.sync.choose(try XCTUnwrap(two.sync.decision?.choices.first))
+        try await settle(two.sync)
+        XCTAssertEqual(try latest().features, [:])
+        one.sync.select(.snippets, true)
+        try await check(one)
+        XCTAssertEqual(try latest().features[.snippets], mine)
+        // A Mac that doesn’t sync snippets keeps its own, and what the folder has.
+        try await check(two)
+        two.profile.search = profile("bing").search
+        try await check(two, one)
+        XCTAssertEqual(try latest().search?.engine, "bing")
+        XCTAssertEqual(try latest().features[.snippets], mine)
+        XCTAssertEqual(two.profile.features[.snippets], theirs)
+        // Turning them on replaces neither side without asking.
+        two.sync.select(.snippets, true)
+        try await check(two)
+        let review = try XCTUnwrap(two.sync.decision)
+        XCTAssertEqual(two.sync.differences(review.local, two.sync.incoming(review.choices[0])),
+                       ["Snippets   1 added, 2 removed (b, c)"])
+        XCTAssertEqual(two.profile.features[.snippets], theirs)
+        XCTAssertEqual(try latest().features[.snippets], mine)
+        two.sync.choose(review.choices[0])
+        try await settle(two.sync)
+        XCTAssertEqual(two.profile.features[.snippets], mine)
+        // Choosing a Mac that doesn’t sync snippets must not bring back the old ones it carries.
+        one.sync.select(.snippets, false)
+        one.profile.search = profile("youtube").search
+        two.profile.features[.snippets] = edited
+        try await check(one, two)
+        two.sync.choose(try XCTUnwrap(two.sync.decision?.choices.first))
+        try await settle(two.sync)
+        try await check(two, one)
+        XCTAssertEqual(two.profile.search?.engine, "youtube")
+        XCTAssertEqual(two.profile.features[.snippets], edited)
+        XCTAssertEqual(try latest().features[.snippets], edited)
+        XCTAssertEqual(one.profile.features[.snippets], mine)
+        // “Use This Mac” keeps what the other Mac changed in a section this one doesn’t sync.
+        one.profile.search = profile("google").search
+        two.profile.features[.snippets] = theirs
+        try await check(two, one)
+        XCTAssertNotNil(one.sync.decision)
+        one.sync.choose(nil)
+        try await settle(one.sync)
+        try await check(one)
+        XCTAssertEqual(try latest().search?.engine, "google")
+        XCTAssertEqual(try latest().features[.snippets], theirs)
+
+        let picker = try SyncValue(PickerSettings(disabled: ["color.pick.rgb", "system.lock"]))
+        one.profile.features[.colorPicker] = picker
+        one.sync.select(.colorPicker, true)
+        try await check(one)
+        let saved = try XCTUnwrap(latest().features[.colorPicker])
+        XCTAssertEqual(try saved.decode(PickerSettings.self).applying(to: ["color.pick", "window.left"]),
+                       ["color.pick.rgb", "window.left"])
+        XCTAssertThrowsError(try SyncValue(["disabled": ["system.lock"]]).decode(PickerSettings.self))
+
+        // A folder from the first version works, and gets the new sections once a Mac selects them.
+        let old = root.appending(path: "Old"), writer = UUID().uuidString, group = UUID().uuidString
+        try FileManager.default.createDirectory(at: old.appending(path: "devices"), withIntermediateDirectories: true)
+        try Data(#"{"version":1,"group":"\#(group)"}"#.utf8).write(to: old.appending(path: "manifest.json"))
+        try Data("""
+            {"version":1,"group":"\(group)","writer":"\(writer)","clock":{"\(writer)":1},"shortcuts":{},
+            "search":{"mode":"always","engine":"bing","keywords":{},"startInEnglish":false}}
+            """.utf8).write(to: old.appending(path: "devices/\(writer).json"))
+        let three = start("Three", mine)
+        three.sync.connect(old)
+        try await settle(three.sync)
+        three.sync.choose(try XCTUnwrap(three.sync.decision?.choices.first))
+        try await settle(three.sync)
+        XCTAssertEqual(three.profile.search?.engine, "bing")
+        three.sync.select(.snippets, true)
+        try await check(three)
+        let upgraded = try SyncFolder(url: old).coordinated().revisions.first { $0.writer != writer }
+        XCTAssertEqual(upgraded?.version, 2)
+        XCTAssertEqual(upgraded?.profile.features[.snippets], mine)
+
+        // From here, five Macs share one folder. The first three sync snippets.
+        let team = root.appending(path: "Team"), devices = team.appending(path: "devices")
+        var macs = [Mac]()
+        for index in 0..<5 {
+            let mac = start("Team\(index)", mine)
+            if index < 3 { mac.sync.select(.snippets, true) }
+            if index == 0 {
+                mac.sync.create(at: team, preview: try mac.sync.preview())
+            } else {
+                mac.sync.connect(team)
+                try await settle(mac.sync)
+                mac.sync.choose(try XCTUnwrap(mac.sync.decision?.choices.first))
+            }
+            try await settle(mac.sync)
+            macs.append(mac)
+        }
+        let writer1 = macs[0], writer2 = macs[1], idle = macs[3], other = macs[4]
+        func head() throws -> SyncProfile {
+            let heads = try Revision.latest(SyncFolder(url: team).coordinated().revisions)
+            XCTAssertEqual(heads.count, 1)
+            return heads[0].profile
+        }
+        func files() throws -> [URL: Data] {
+            try Dictionary(uniqueKeysWithValues: FileManager.default
+                .contentsOfDirectory(at: devices, includingPropertiesForKeys: nil).map { ($0, try Data(contentsOf: $0)) })
+        }
+        /// Publishes from both Macs before either file reaches the other.
+        func apart(_ a: Mac, _ b: Mac) async throws {
+            let before = try files()
+            try await check(a)
+            let changed = try files().filter { before[$0.key] != $0.value }
+            XCTAssertEqual(changed.count, 1)
+            for url in changed.keys {
+                if let data = before[url] { try data.write(to: url) } else { try FileManager.default.removeItem(at: url) }
+            }
+            try await check(b)
+            for (url, data) in changed { try data.write(to: url) }
+        }
+        func choose(_ mac: Mac, _ engine: String?) async throws {
+            let choice = mac.sync.review?.choices.first { $0.profile.search?.engine == engine }
+            XCTAssertNotNil(mac.sync.review)
+            mac.sync.choose(choice)
+            try await settle(mac.sync)
+            try await check(mac)
+        }
+        // A Mac without edits picks the one that doesn’t sync snippets.
+        writer1.profile.features[.snippets] = edited
+        other.profile.search = profile("bing").search
+        try await apart(writer1, other)
+        try await check(idle)
+        try await choose(idle, "bing")
+        XCTAssertEqual(try head().features[.snippets], edited)
+        XCTAssertEqual(try head().search?.engine, "bing")
+        try await check(writer1, writer2, other)
+        // Snippets that two Macs changed are left to a Mac that syncs them.
+        writer1.profile.features[.snippets] = mine
+        writer2.profile.features[.snippets] = theirs
+        try await apart(writer1, writer2)
+        idle.sync.check()
+        for _ in 0..<500 where idle.sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+        idle.sync.choose(nil)
+        for _ in 0..<500 where idle.sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(idle.sync.problem)
+        try await check(writer1)
+        writer1.sync.choose(nil)
+        try await settle(writer1.sync)
+        try await check(writer1, writer2)
+        XCTAssertEqual(try head().features[.snippets], mine)
+
+        // Turning a section off again takes back what wasn’t written yet.
+        let secret = start("Secret", mine), place = root.appending(path: "Place")
+        secret.profile.features[.quicklinks] = theirs
+        secret.sync.create(at: place, preview: try secret.sync.preview())
+        try await settle(secret.sync)
+        func stored() throws -> SyncProfile? { try SyncFolder(url: place).coordinated().revisions.first?.profile }
+        let manifest = place.appending(path: "manifest.json"), away = root.appending(path: "away")
+        try FileManager.default.moveItem(at: manifest, to: away)
+        secret.sync.select(.snippets, true)
+        secret.sync.check()
+        for _ in 0..<500 where secret.sync.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(secret.sync.pending)
+        secret.sync.select(.snippets, false)
+        try FileManager.default.moveItem(at: away, to: manifest)
+        try await check(secret)
+        XCTAssertEqual(try stored()?.features, [:])
+        // What the folder has stays there, and turning the same contents on again needs no review.
+        secret.sync.select(.snippets, true)
+        try await check(secret)
+        secret.sync.select(.snippets, false)
+        try await check(secret)
+        XCTAssertEqual(try stored()?.features[.snippets], mine)
+        secret.sync.select(.snippets, true)
+        try await check(secret)
+        secret.profile.features[.snippets] = edited
+        try await check(secret)
+        XCTAssertNil(secret.sync.review)
+        XCTAssertEqual(try stored()?.features[.snippets], edited)
+        // One of two new sections needs a review. The first choice works.
+        let late = start("Late", mine)
+        late.profile.features[.quicklinks] = theirs
+        late.sync.connect(place)
+        try await settle(late.sync)
+        late.sync.choose(try XCTUnwrap(late.sync.decision?.choices.first))
+        try await settle(late.sync)
+        late.sync.select(.snippets, true)
+        late.sync.select(.quicklinks, true)
+        try await check(late)
+        late.sync.choose(try XCTUnwrap(late.sync.decision?.choices.first))
+        try await settle(late.sync)
+        XCTAssertEqual(late.profile.features[.snippets], edited)
+        XCTAssertEqual(late.profile.features[.quicklinks], theirs)
+    }
+
+    func testSharedSettings() throws {
+        let work = Destination.profile("Profile 1"), personal = Destination.profile("Default")
+        var mac = BrowserPreferences()
+        mac.profiles = [.init(directory: "Default", name: "Personal"), .init(directory: "Profile 1", name: "Work")]
+        mac.fallback = work
+        mac.shown = [.safari, work]
+        mac.rules = [BrowserRule(destination: personal, conditions: [.init(kind: .domain, pattern: "example.com")])]
+        let shared = mac.shared
+        XCTAssertEqual(shared.fallback, .named("Work"))
+        XCTAssertEqual(try mac.applying(shared), mac)
+
+        // The same directory is another account on this Mac.
+        var other = BrowserPreferences()
+        other.profiles = [.init(directory: "Default", name: "Work")]
+        other = try other.applying(shared)
+        XCTAssertEqual(other.fallback, personal)
+        XCTAssertEqual(other.rules[0].destination, .named("Personal"))
+        XCTAssertEqual(other.attempts(.named("Personal")), [personal, .safari])
+        XCTAssertEqual(other.shared, shared)
+        other.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 7", name: "Personal")])
+        XCTAssertEqual(other.rules[0].destination, .profile("Profile 7"))
+        // Losing Chrome must not change what other Macs get.
+        other.setProfiles([])
+        XCTAssertEqual(other.shared, shared)
+
+        // Two profiles with the same name can’t be told apart, except for a choice already made here.
+        var twins = mac
+        twins.setProfiles([.init(directory: "Default", name: "Work"), .init(directory: "Profile 1", name: "Work")])
+        XCTAssertEqual(try twins.applying(twins.shared), twins)
+        twins.fallback = .safari
+        XCTAssertEqual(try twins.applying(shared).fallback, .named("Work"))
+        // Another Mac shows the name once, and adding a choice there keeps both here.
+        twins.shown = [work, personal]
+        XCTAssertEqual(twins.shared.shown, [.named("Work")])
+        var added = twins.shared
+        added.shown?.append(.safari)
+        XCTAssertEqual(try twins.applying(added).shown, [work, personal, .safari])
+        var unsafe = shared
+        unsafe.fallback = work
+        XCTAssertThrowsError(try mac.applying(unsafe))
+
+        // Turning a feature on needs access on each Mac, so that stays.
+        var snippets = SnippetPreferences()
+        snippets.enabled = true
+        snippets.snippets = [Snippet(name: "A", text: "a", keyword: ";a")]
+        XCTAssertFalse(try SnippetPreferences().applying(snippets.shared).enabled)
+        XCTAssertEqual(try SnippetPreferences().applying(snippets.shared).snippets, snippets.snippets)
+        snippets.snippets.append(Snippet(name: "B", text: "b", keyword: ";ab"))
+        XCTAssertThrowsError(try SnippetPreferences().applying(snippets.shared))
+        var remaps = RemapPreferences()
+        remaps.enabled = true
+        remaps.rules.removeLast()
+        XCTAssertFalse(try RemapPreferences().applying(remaps.shared).enabled)
+        XCTAssertEqual(try RemapPreferences().applying(remaps.shared).rules, remaps.rules)
+        remaps.rules.append(remaps.rules[0])
+        XCTAssertThrowsError(try RemapPreferences().applying(remaps.shared))
+        // Whether to send text to a provider is up to each Mac.
+        var assistant = AssistantPreferences(), commands = AICommandPreferences()
+        assistant.enabled = true
+        assistant.defaultModel = ModelChoice(id: "a", name: "A", effort: nil)
+        assistant.models["text.summarize"] = ModelChoice(id: "b", name: "B", effort: "high")
+        commands.commands = [AICommand(name: "Fix", prompt: "Fix it.")]
+        let value = try SyncValue(SharedAssistant(assistant, commands))
+        let (models, prompts) = try value.decode(SharedAssistant.self).applying(to: AssistantPreferences())
+        XCTAssertFalse(models.enabled)
+        XCTAssertEqual(models.defaultModel, assistant.defaultModel)
+        XCTAssertEqual(models.models, assistant.models)
+        XCTAssertEqual(prompts, commands)
+        XCTAssertEqual(
+            try SyncValue(SharedAssistant(assistant, AICommandPreferences())).changes(to: value), "1 added")
+        commands.commands.append(commands.commands[0])
+        XCTAssertThrowsError(try SharedAssistant(assistant, commands).applying(to: assistant))
+        // Versions without AI commands accept their keys, and keep them for the other Macs.
+        let item = prompts.commands[0].candidate.id
+        let key = try XCTUnwrap(AICommand.syncedKeyID(for: item))
+        XCTAssertEqual(key, "command:ai.\(prompts.commands[0].id)")
+        XCTAssertEqual(AICommand.candidateID(forSyncedKey: key), item)
+        XCTAssertNoThrow(try SyncProfile(shortcuts: [key: .init(key: 1, modifiers: 256)]).validate())
+        XCTAssertNil(AICommand.syncedKeyID(for: "shortcut:A"))
+        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:text.translate"))
+        XCTAssertNil(AICommand.candidateID(forSyncedKey: "command:ai.x"))
+    }
+}
+
+/// A Mac with its own settings and sync, without the app.
+@MainActor private final class Mac {
+    var profile: SyncProfile
+    private(set) var sync: SettingsSync!
+
+    init(_ profile: SyncProfile, _ store: Store) {
+        self.profile = profile
+        sync = SettingsSync(store: store, read: { [unowned self] in self.profile.only($0) }, validate: { _ in },
+            route: { _ in nil }, label: { _ in "" }, occupied: { false },
+            apply: { [unowned self] value, commit in
+                try commit { _ in }
+                self.profile = self.profile.overlaid(by: value)
+            })
+        // Folder notifications would otherwise start checks between the steps.
+        sync.automaticCheckDelay = .seconds(3600)
+        sync.start()
+    }
+}
