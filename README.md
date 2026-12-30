@@ -36,6 +36,12 @@ xcodebuild -project Capeshift.xcodeproj -scheme Capeshift -configuration Release
 env -u ELECTRON_RUN_AS_NODE open DerivedData/Build/Products/Release/Capeshift.app
 ```
 
+After changing the code, build again, replace the app and restart it with one command. If the build fails, the current app keeps running.
+
+```sh
+scripts/replace-app.sh
+```
+
 If `xcodebuild` fails because it points to the Command Line Tools, run `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` first.
 
 Builds are ad hoc signed by default, so macOS may ask for permissions again after a rebuild. To avoid this, name a code signing certificate from your keychain in `App/Local.xcconfig`. A self-signed certificate works. Don't commit this file.
