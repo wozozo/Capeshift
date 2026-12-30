@@ -70,8 +70,9 @@ import SwiftUI
                 self?.hide()
                 self?.resolve()
             })
-        host.open(self, window, content: content)
-        applyPanelShadow(to: window, cornerRadius: 28)
+        showPanelWithShadow(window, cornerRadius: 28, duration: 0.15) {
+            host.open(self, window, content: content)
+        }
         if startInEnglish { window.selectEnglish() }
     }
 

@@ -46,17 +46,8 @@ import SwiftUI
         window.setFrame(
             CGRect(x: floor(top.x - size.width / 2), y: floor(top.y - size.height), width: size.width, height: size.height),
             display: true)
-        if panel == nil { window.alphaValue = 0 }
-        window.orderFrontRegardless()
-        applyPanelShadow(to: window, cornerRadius: 16)
-        if panel == nil {
-            let children = window.childWindows ?? []
-            for child in children { child.alphaValue = 0 }
-            NSAnimationContext.runAnimationGroup {
-                $0.duration = 0.25
-                window.animator().alphaValue = 1
-                for child in children { child.animator().alphaValue = 1 }
-            }
+        showPanelWithShadow(window, cornerRadius: 16, duration: 0.25) {
+            window.orderFrontRegardless()
         }
         panel = window
     }
@@ -69,7 +60,6 @@ import SwiftUI
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = true
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         return window
     }

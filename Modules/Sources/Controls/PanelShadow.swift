@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// A separate, click-through shadow keeps the panel's frame and drag coordinates unchanged.
-@MainActor public func applyPanelShadow(to panel: NSPanel, cornerRadius: CGFloat) {
+/// Fades the panel and its shadow in together on first presentation.
+@MainActor public func showPanelWithShadow(
+    _ panel: NSPanel, cornerRadius: CGFloat, duration: TimeInterval, show: () -> Void
+) {
     let margin: CGFloat = 48
     let frame = panel.frame.insetBy(dx: -margin, dy: -margin)
     if let shadow = panel.childWindows?.first(where: { $0 is PanelShadow }) {
         shadow.setFrame(frame, display: true)
+        show()
         return
     }
+    // A separate, click-through shadow keeps the panel’s frame and drag coordinates unchanged.
     let shadow = PanelShadow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
         backing: .buffered, defer: false)
     shadow.level = panel.level
@@ -26,8 +30,22 @@ import SwiftUI
         .padding(margin).compositingGroup())
     host.sizingOptions = []
     shadow.contentView = host
+    // AppKit would animate the panel independently of its shadow.
+    panel.animationBehavior = .none
     panel.hasShadow = false
+    let fade = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    if fade {
+        panel.alphaValue = 0
+        shadow.alphaValue = 0
+    }
     panel.addChildWindow(shadow, ordered: .below)
+    show()
+    guard fade else { return }
+    NSAnimationContext.runAnimationGroup {
+        $0.duration = duration
+        panel.animator().alphaValue = 1
+        shadow.animator().alphaValue = 1
+    }
 }
 
 private final class PanelShadow: NSPanel {}
