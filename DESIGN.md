@@ -91,17 +91,25 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - Quicklinks can't open files or scripts.
 - Apple shortcuts run through `/usr/bin/shortcuts`. The list is reloaded in the background at startup and each time the palette or Settings opens. If it can't be loaded, the previous list is used. No input is passed and no output is shown.
 
-### Adding menu and command icons
+### Menu, palette and settings icons
 
-[CommandIcon](Modules/Sources/AppShell/CommandIcon.swift) draws each icon in SwiftUI from an SF Symbol. No image asset or generation prompt is needed.
+Use the same flat, colored line art across all three surfaces. [IconStyle](Modules/Sources/AppShell/CommandIcon.swift) applies a system tint, adjusts brightness for light and dark backgrounds and uses the primary foreground on prominent selections. Keep app icons, color swatches and the template status bar mark intact.
 
-1. Choose a symbol available on macOS 14 that remains recognizable at 18 pt. Set it on the command's `Descriptor`. For a new submenu, also add its symbol to `connectMenu` in [AppDelegate](App/AppDelegate.swift). For a Settings page, set [SettingsPage.symbol](Modules/Sources/AppShell/SettingsPage.swift).
-2. Check `CommandIcon.tint` before adding a color. The same symbol shares one color across the app. For example, add a new speaker symbol beside `speaker.wave.2` for pink, or a clipboard variant beside `list.clipboard` for orange. Use red for mute or quit actions. Unlisted symbols use indigo. The multicolor gradient is reserved for the eyedropper.
-3. For a standalone AppKit item, set `entry.image = CommandIcon.menuImage(symbol)`. This renders an 18 pt image at 2× and caches it by symbol. Keep it non-template so macOS preserves the colors. SwiftUI rows use `CommandIcon(symbol:size:)` directly.
+1. Set the command’s symbol on its `Descriptor`. For a submenu, set the symbol in `connectMenu` in [AppDelegate](App/AppDelegate.swift).
+2. For a feature with a settings icon, map its symbol in `CommandIcon.page` to reuse the SVG and tint. For other actions, choose a medium-weight outline SF Symbol available on macOS 14 and group its color in `CommandIcon.tint`. Reserve fills for meaningful details such as the target region of a window layout. Use red for mute and quit actions.
+3. SwiftUI rows use `CommandIcon(symbol:size:)`. For AppKit menu items, use `CommandIcon.menuImage(symbol)`, which caches both appearances at 2× and draws the matching variant. Check selected and unselected rows at 18 pt in the menu and 20 pt in the palette in both appearances.
 
-Keep the styling in the shared view. A white semibold glyph fits within 68% of the tile width and 64% of its height. The tile uses continuous corners with a 25% radius, a subtle gradient and a 0.5 pt border.
+### Settings icons
 
-Check the new item beside its neighbors in the menu (18 pt) and palette (20 pt), including selected rows in light and dark mode. Settings uses 24 pt in the sidebar and 60 pt in the page header. Keep app icons and color swatches intact, and leave the status bar mark as a template.
+Draw each feature with a single-color outline inspired by [Raycast’s outline icons](https://www.raycast.com/blog/a-fresh-look-and-feel). Each page should be recognizable by shape alone when the selected row loses its tint. Match the visual weight and open space of neighboring icons. Keep the background transparent and leave out tiles, gradients, gloss, shadows and 3D effects.
+
+Use this prompt in Codex, replacing `<Name>` and `<motif>` for the page.
+
+> Draw an original Settings<Name> icon showing <motif>. Write the SVG markup directly. Match SettingsSearch and SettingsWindows in SettingsIcons.xcassets. Use a 24 × 24 viewBox, about 2 units of padding, a black 1.8-unit stroke, round caps and joins, and no fill by default. Use simple paths and geometric shapes. Keep gaps clear at 24 pt. Omit text, background shapes and decorative effects. SwiftUI supplies the color.
+
+1. Follow [SettingsSearch.imageset](Modules/Sources/AppShell/SettingsIcons.xcassets/SettingsSearch.imageset) for the SVG and `Contents.json`. Name the image set and SVG `Settings<Name>`, enable template rendering and preserve the vector representation.
+2. Map the asset in [SettingsPage.iconName](Modules/Sources/AppShell/SettingsPage.swift). Choose a system color in [SettingsIcon.tint](Modules/Sources/AppShell/CommandIcon.swift), reusing a related page’s color where possible. For example, Search and Quicklinks share teal, while Sync and Browsers share blue.
+3. Check the 24 pt sidebar and search results alongside neighboring rows and the 40 pt page header in light and dark mode.
 
 ### Keys
 

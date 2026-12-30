@@ -137,7 +137,7 @@ struct SettingsView<Content: View>: View {
 
     private func row(_ item: SettingsMatch) -> some View {
         HStack(spacing: SettingsLayout.iconGap) {
-            CommandIcon(symbol: item.page.symbol, size: SettingsLayout.icon)
+            SettingsIcon(page: item.page, size: SettingsLayout.icon)
             VStack(alignment: .leading) {
                 Text(item.setting ?? item.page.rawValue)
                 if item.setting != nil { Text(item.page.rawValue).font(.caption).foregroundStyle(.secondary) }
@@ -189,7 +189,7 @@ private struct SettingsHeader: View {
         Section {
         } header: {
             VStack(spacing: 8) {
-                CommandIcon(symbol: page.symbol, size: 60).padding(.bottom, 6)
+                SettingsIcon(page: page, size: 40).padding(.bottom, 6)
                 Text(page.rawValue).font(.title.bold()).foregroundStyle(.primary)
                     .onGeometryChange(for: Bool.self) {
                         $0.frame(in: .named("settingsDetail")).maxY <= 0

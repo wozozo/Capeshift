@@ -26,24 +26,24 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
 
     public var id: Self { self }
 
-    var symbol: String {
+    var iconName: String {
         switch self {
-        case .general: "gearshape.fill"
-        case .appearance: "circle.lefthalf.filled"
-        case .commands: "command"
-        case .keyboard: "keyboard.fill"
-        case .mouse: "computermouse.fill"
-        case .sync: "arrow.triangle.2.circlepath"
-        case .search: "magnifyingglass"
-        case .audio: "waveform"
-        case .windows: "rectangle.split.2x1.fill"
-        case .calendar: "calendar"
-        case .browsers: "globe"
-        case .clipboard: "list.clipboard.fill"
-        case .colorPicker: "eyedropper"
-        case .snippets: "text.quote"
-        case .quicklinks: "link"
-        case .assistant: "sparkles"
+        case .general: "SettingsGeneral"
+        case .appearance: "SettingsAppearance"
+        case .commands: "SettingsCommands"
+        case .keyboard: "SettingsKeyboard"
+        case .mouse: "SettingsMouse"
+        case .sync: "SettingsSync"
+        case .search: "SettingsSearch"
+        case .windows: "SettingsWindows"
+        case .audio: "SettingsAudio"
+        case .calendar: "SettingsCalendar"
+        case .browsers: "SettingsBrowsers"
+        case .clipboard: "SettingsClipboard"
+        case .colorPicker: "SettingsColorPicker"
+        case .snippets: "SettingsSnippets"
+        case .quicklinks: "SettingsQuicklinks"
+        case .assistant: "SettingsAssistant"
         }
     }
 

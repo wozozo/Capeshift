@@ -38,7 +38,9 @@ let package = Package(
     name: "CapeshiftModules",
     platforms: [.macOS(.v14)],
     products: modules.map { .library(name: $0.0, targets: [$0.0]) },
-    targets: modules.map { .target(name: $0.0, dependencies: $0.1) } + [
+    targets: modules.map { name, dependencies in
+        .target(name: name, dependencies: dependencies, resources: name == "AppShell" ? [.process("SettingsIcons.xcassets")] : [])
+    } + [
         .testTarget(name: "CapeshiftTests", dependencies: modules.map { .byName(name: $0.0) })
     ]
 )
