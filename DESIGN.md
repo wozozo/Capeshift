@@ -41,7 +41,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Preferences | Saving and syncing settings; where and when chats sync | Doesn't read chats. Each feature owns its settings types, defaults, and validation. The synced form of the search settings is here, because the sync format has a field of its own for it |
 | SettingsBridge | What syncs: for each section, how to read, validate, and apply it, and its files (`SyncedSections`) | Only connects Preferences with the features |
 | WindowLayout | Calculating layouts, moving windows, positions for restoring | Picks the target from the app that was active just before the command was invoked |
-| SystemCommands | Defining and running system commands, listing and ending processes, picking colors | Keeps confirmation text in the definitions but doesn't show the confirmation screen |
+| SystemCommands | Defining and running system commands, listing and ending processes, picking colors, opening screens of System Settings | Keeps confirmation text in the definitions but doesn't show the confirmation screen |
 | Audio | Volume and speaker mute, choosing devices, profiles, microphone mute and hold modes, spoken announcements, settings | Doesn't handle keys or show notices |
 | Snippets | Snippets, placeholders, import, the editor | Doesn't touch the pasteboard or keys |
 | RaycastImport | Decrypting and reading `.rayconfig`, the import screen | CapeshiftApp does the saving, through each feature |
@@ -81,11 +81,12 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 
 ### Palette and search
 
-- Results are ranked by exact match, prefix match, substring match, then characters that match only in order. Within the same rank, items used more often come first, and system commands, window commands, and Apple shortcuts come later.
+- Results are ranked by exact match, prefix match, substring match, then characters that match only in order. Within the same rank, items used more often come first, and system commands, window commands, Apple shortcuts, and screens of System Settings come later.
 - When input can be read in more than one way, web search keywords and engine names take priority, then Quicklink keywords, then names. Exact and prefix matches on app names still stay above web searches.
 - The Return that confirms a Japanese input conversion doesn't run anything.
 - The app index is built at startup. Newly added apps appear only after a restart.
 - The index covers `/Applications`, `~/Applications`, the system app folders, and apps installed by Homebrew formulas. An app from a formula is left out if the same app, by Bundle ID, was already found. Apps are found by their English name, by the name Finder shows in the Mac's language, and by the other names Spotlight knows, such as iCal for Calendar.
+- Screens of System Settings open by a link with the bundle ID of their extension. The list is fixed, so a screen that a Mac doesn't have, such as Mouse, still appears.
 - Calculations are rounded to 10 decimal places and conversions to 4. Conversion results with an absolute value below 1 use 4 significant digits. `200+10%` is 220. `mb` means bytes and `Mb` means bits.
 - Currencies use the ECB reference rates. Rates are not fetched again for 6 hours, and saved rates are used when offline. If the target currency is omitted, the currency of the Mac's region is used.
 - Quicklinks can't open files or scripts.

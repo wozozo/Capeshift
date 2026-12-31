@@ -10,7 +10,7 @@ Capeshift is in development (0.1.0). There is no download yet, so you need to bu
 
 ## Features
 
-- **Search and launch**: find apps and commands, search the web, calculate, convert units and currencies, open saved links (Quicklinks), and run shortcuts from the Shortcuts app
+- **Search and launch**: find apps and commands, search the web, calculate, convert units and currencies, open saved links (Quicklinks), run shortcuts from the Shortcuts app, and open a screen of System Settings, such as Keyboard
 - **Capture**: capture an area, join a scrolling area into one tall image, copy text from the screen, and annotate with arrows, text, mosaic, or blackout
 - **[Color Picker](COLORS.md)** lets you click a screen pixel to copy HEX, RGB, HSL or Display P3. Assign shortcuts for each format in **Settings → Color Picker**. Clipboard History shows a swatch beside the copied value when recording is enabled.
 - **Windows**: halves, quarters, thirds, two thirds, maximize, and moving between displays

@@ -5,6 +5,7 @@ import XCTest
 
 @testable import AppShell
 @testable import Input
+@testable import Launcher
 @testable import SystemCommands
 @testable import WindowLayout
 
@@ -36,6 +37,18 @@ final class SystemTests: XCTestCase {
             scriptError("execution error: Not authorized to send Apple events. (-1743)") as? Failure, .automation)
         XCTAssertTrue(scriptError("execution error: User canceled. (-128)") is CancellationError)
         XCTAssertNotEqual(scriptError("execution error: Other (-1728)") as? Failure, .automation)
+
+        // システム設定の画面は英語名でも日本語名でも見つかり、検索するまでは出ない
+        XCTAssertEqual(Set(settingsScreens.map(\.id)).count, settingsScreens.count)
+        XCTAssertNotNil(NSImage(systemSymbolName: openSettingsScreen.info.symbol, accessibilityDescription: nil))
+        let launcher = Launcher()
+        for query in ["keyboard", "キーボード"] {
+            XCTAssertEqual(
+                launcher.search(query, commands: infos, value: .none, links: settingsScreens).first?.id,
+                "settings:com.apple.Keyboard-Settings.extension")
+        }
+        XCTAssertFalse(launcher.search("", commands: infos, value: .none, links: settingsScreens)
+            .contains { $0.id.hasPrefix("settings:") })
 
         var answers = [Bool]()
         var model = ConfirmationModel { answers.append($0) }

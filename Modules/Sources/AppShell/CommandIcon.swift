@@ -36,7 +36,7 @@ struct CommandIcon: View {
             "playpause", "forward.end", "backward.end": .pink
         case "play.rectangle", "power", "stop.circle", "mic.slash", "speaker.slash",
             "trash.slash", "xmark.app", "xmark.rectangle", "rectangle.portrait.and.arrow.right": .red
-        case "gearshape.2", "trash", "eject", "eye.slash": .gray
+        case "gearshape.2", "switch.2", "trash", "eject", "eye.slash": .gray
         default: .indigo
         }
     }

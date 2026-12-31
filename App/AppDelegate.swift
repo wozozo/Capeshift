@@ -220,7 +220,7 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         ]
         actions += clipboard.actions + ai.actions
         actions += [camera.action, camera.choiceAction, recognition, writeText, writeImage, savePNG]
-        actions += [editor.action, overlay.action, openApp, toggleApp, openQuicklink, runAppleShortcut]
+        actions += [editor.action, overlay.action, openApp, toggleApp, openQuicklink, runAppleShortcut, openSettingsScreen]
         actions += manager + keyboard.actions + WebSearch.allCases.map(\.action) + windows.actions
         // In this order in the menu bar.
         actions += system.actions + audio.devices.outputActions + system.playbackActions + audio.devices.actions
@@ -434,7 +434,8 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         let found = quicklinks.matches(query)
         let matches = launcher.search(
             query, commands: runtime.catalog, value: value,
-            links: found.links + appleShortcuts.candidates + ai.commands.candidates + audio.devices.candidates,
+            links: found.links + appleShortcuts.candidates + ai.commands.candidates + audio.devices.candidates
+                + settingsScreens,
             keyword: found.keyword, named: found.named)
         if case .number(let port) = PortQuery(query), !launcher.disabled.contains(Commands.processes.id) {
             let info = Descriptor(
