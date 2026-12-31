@@ -44,7 +44,7 @@ final class LauncherTests: XCTestCase {
         XCTAssertNil(previewFrame(CGSize(width: 800, height: 800), beside: screen, in: screen))
     }
 
-    func testAppIndex() throws {
+    @MainActor func testAppIndex() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
@@ -82,6 +82,13 @@ final class LauncherTests: XCTestCase {
         XCTAssertEqual(
             names(["Applications", "Links"]),
             ["Applications/A.app", "Applications/Tool.app", "Applications/Utilities/B.app", "Links/A.app", "opt/py@1/IDLE.app"])
+
+        // Spotlight が持つ別名でも見つかり、未翻訳の仮の名前は候補にならない
+        let launcher = Launcher()
+        await launcher.refresh()
+        XCTAssertEqual(
+            launcher.search("ical", commands: [], value: .none).first?.id, "/System/Applications/Calendar.app")
+        XCTAssertFalse(launcher.apps.contains { $0.info.aliases.contains { $0.hasPrefix("ALTERNATE_NAME") } })
     }
 
     @MainActor func testWebSearch() throws {

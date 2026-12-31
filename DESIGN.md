@@ -85,7 +85,7 @@ The UI runs on the main thread. Indexing and text recognition run asynchronously
 - When input can be read in more than one way, web search keywords and engine names take priority, then Quicklink keywords, then names. Exact and prefix matches on app names still stay above web searches.
 - The Return that confirms a Japanese input conversion doesn't run anything.
 - The app index is built at startup. Newly added apps appear only after a restart.
-- The index covers `/Applications`, `~/Applications`, the system app folders, and apps installed by Homebrew formulas. An app from a formula is left out if the same app, by Bundle ID, was already found. Apps are found by their English name and by the name Finder shows in the Mac's language.
+- The index covers `/Applications`, `~/Applications`, the system app folders, and apps installed by Homebrew formulas. An app from a formula is left out if the same app, by Bundle ID, was already found. Apps are found by their English name, by the name Finder shows in the Mac's language, and by the other names Spotlight knows, such as iCal for Calendar.
 - Calculations are rounded to 10 decimal places and conversions to 4. Conversion results with an absolute value below 1 use 4 significant digits. `200+10%` is 220. `mb` means bytes and `Mb` means bits.
 - Currencies use the ECB reference rates. Rates are not fetched again for 6 hours, and saved rates are used when offline. If the target currency is omitted, the currency of the Mac's region is used.
 - Quicklinks can't open files or scripts.

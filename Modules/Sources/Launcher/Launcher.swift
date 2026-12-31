@@ -109,7 +109,7 @@ public enum WebSearch: String, CaseIterable, Codable, Sendable {
                 let name = url.deletingPathExtension().lastPathComponent
                 return Candidate(
                     Descriptor(
-                        "app.open", title, "app", aliases: [name, localizedName(of: url)].compactMap { $0 },
+                        "app.open", title, "app", aliases: [name] + spotlightNames(of: url),
                         input: .app), value: .app(url))
             }
             return result.sorted { $0.info.title.localizedStandardCompare($1.info.title) == .orderedAscending }
@@ -192,12 +192,15 @@ func findApps(in roots: [String], homebrew: [String]) -> [URL] {
     return apps
 }
 
-/// The name that Finder shows. `FileManager.displayName` uses Capeshift's own language, which is always English.
-private func localizedName(of url: URL) -> String? {
-    guard let item = MDItemCreateWithURL(nil, url as CFURL),
-        let name = MDItemCopyAttribute(item, kMDItemDisplayName) as? String
-    else { return nil }
-    return name.replacingOccurrences(of: ".app", with: "")
+/// The name that Finder shows and the app's other names, such as iCal for Calendar. `FileManager.displayName` uses
+/// Capeshift's own language, which is always English.
+private func spotlightNames(of url: URL) -> [String] {
+    guard let item = MDItemCreateWithURL(nil, url as CFURL) else { return [] }
+    let shown = MDItemCopyAttribute(item, kMDItemDisplayName) as? String
+    let others = MDItemCopyAttribute(item, "kMDItemAlternateNames" as CFString) as? [String] ?? []
+    // Some system apps leave placeholders such as ALTERNATE_NAME_1 where a language has no other name.
+    return ([shown].compactMap { $0 } + others.filter { !$0.hasPrefix("ALTERNATE_NAME") })
+        .map { $0.replacingOccurrences(of: ".app", with: "") }
 }
 
 func match(_ key: String, _ name: String) -> Int {
