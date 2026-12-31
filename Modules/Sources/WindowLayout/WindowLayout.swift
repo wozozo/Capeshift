@@ -161,6 +161,8 @@ private extension Placement {
 private struct Window: Hashable {
     static let immovable = Failure.message("This window can’t be moved.")
     private static let timeout: Float = 1
+    private static let enhancedUserInterface = "AXEnhancedUserInterface"
+    private let app: AXUIElement
     private let element: AXUIElement
 
     init?(focusedIn pid: pid_t) {
@@ -169,6 +171,7 @@ private struct Window: Hashable {
         guard let value = Self.copy(kAXFocusedWindowAttribute, of: app),
             CFGetTypeID(value) == AXUIElementGetTypeID()
         else { return nil }
+        self.app = app
         element = value as! AXUIElement
         AXUIElementSetMessagingTimeout(element, Self.timeout)
     }
@@ -196,6 +199,10 @@ private struct Window: Hashable {
     func move(
         from current: CGRect, to target: CGRect, in visible: CGRect, changesDisplay: Bool
     ) throws -> CGRect {
+        // Assistive apps turn this mode on. It animates changes, so each one cancels the one before.
+        let animates = Self.copy(Self.enhancedUserInterface, of: app) as? Bool == true
+        if animates { setEnhancedUserInterface(false) }
+        defer { if animates { setEnhancedUserInterface(true) } }
         do {
             let resizes = target.size != current.size
             // The app can clamp the first size to the old display, so set it again after moving.
@@ -218,6 +225,11 @@ private struct Window: Hashable {
             if target.size != current.size { try? set(current.size) }
             throw error
         }
+    }
+
+    // Chrome reports an error even when the change takes effect, so the result is ignored.
+    private func setEnhancedUserInterface(_ enabled: Bool) {
+        _ = AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, enabled as CFBoolean)
     }
 
     private func set(_ origin: CGPoint) throws {
