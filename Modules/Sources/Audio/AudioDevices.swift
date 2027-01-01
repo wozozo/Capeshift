@@ -238,7 +238,7 @@ public struct AudioPreferences: Codable, Equatable {
 
 @MainActor public final class AudioDevices: ObservableObject {
     public let microphone = Microphone()
-    private let hardware = AudioHardware()
+    private let hardware: any AudioRouting
     @Published private(set) var routes = [AudioRoute]()
     @Published private(set) var preferences: AudioPreferences
     @Published private(set) var busy = false
@@ -263,7 +263,17 @@ public struct AudioPreferences: Codable, Equatable {
     public var outputNotice: (String) -> Void = { _ in }
 
     /// `bound` and `mouse` have the IDs of the items with a shortcut or on a mouse button.
-    public init(_ preferences: AudioPreferences, labels: AudioLabels, bound: Set<String>, mouse: Set<String>) {
+    public convenience init(
+        _ preferences: AudioPreferences, labels: AudioLabels, bound: Set<String>, mouse: Set<String>
+    ) {
+        self.init(preferences, labels: labels, bound: bound, mouse: mouse, hardware: AudioHardware())
+    }
+
+    init(
+        _ preferences: AudioPreferences, labels: AudioLabels, bound: Set<String>, mouse: Set<String>,
+        hardware: any AudioRouting
+    ) {
+        self.hardware = hardware
         self.preferences = preferences
         self.labels = AudioLabelStore(labels, keyboard: bound, mouse: mouse)
     }
@@ -321,6 +331,9 @@ public struct AudioPreferences: Codable, Equatable {
         } + preferences.links
     }
 
+    /// The linked devices without the named profiles.
+    var pairs: [AudioLink] { links.filter { $0.named != true } }
+
     static func related(in routes: [AudioRoute]) -> [AudioLink] {
         routes.filter { $0.direction == .output }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             .compactMap { output in
@@ -368,7 +381,7 @@ public struct AudioPreferences: Codable, Equatable {
         refresh?.cancel()
         refresh = Task {
             do {
-                let found = try await hardware.devices().map(\.1)
+                let found = try await hardware.inventory()
                 guard !Task.isCancelled else { return }
                 let next = Self.ordered(found.map { route in
                     var item = route
@@ -419,6 +432,14 @@ public struct AudioPreferences: Codable, Equatable {
         routes.filter { $0.direction == direction }.sorted {
             if $0.current != $1.current { return $0.current }
             return preferences.favorites.contains($0.candidate.id) && !preferences.favorites.contains($1.candidate.id)
+        }
+    }
+
+    /// Favorites first, then by name. Unlike `devices`, the order stays the same after a switch.
+    func listed(_ direction: AudioDirection) -> [AudioRoute] {
+        routes.filter { $0.direction == direction }.sorted { a, b in
+            let first = preferences.favorites.contains(a.id), second = preferences.favorites.contains(b.id)
+            return first == second ? a.name.localizedStandardCompare(b.name) == .orderedAscending : first
         }
     }
 

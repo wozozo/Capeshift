@@ -3,18 +3,15 @@ import SwiftUI
 @MainActor public struct AudioSettings: View {
     @ObservedObject private var audio: AudioDevices
     private let release: (String, AudioPreferences) throws -> Void
-    private let didSwitch: () -> Void
-    @State private var pending = [AudioDirection: String]()
-    @State private var failure: String?
+    @StateObject private var switcher: AudioSwitcher
     @State private var editing: AudioLink?
     @State private var device: AudioRoute?
-    private var pairs: [AudioLink] { audio.links.filter { $0.named != true } }
     @State private var removing: AudioLink?
 
     public init(_ audio: AudioDevices, release: @escaping (String, AudioPreferences) throws -> Void, didSwitch: @escaping () -> Void) {
         self.audio = audio
         self.release = release
-        self.didSwitch = didSwitch
+        _switcher = StateObject(wrappedValue: AudioSwitcher(audio, switched: didSwitch))
     }
 
     public var body: some View {
@@ -27,12 +24,12 @@ import SwiftUI
             HStack {
                 Button("Link Selection", systemImage: "link", action: link).disabled(selection == nil)
                 Spacer()
-                if !pending.isEmpty {
-                    Button("Cancel") { pending.removeAll() }
-                    Button("Select Devices") { apply(pending) }.buttonStyle(.borderedProminent)
+                if !switcher.pending.isEmpty {
+                    Button("Cancel", action: switcher.cancel)
+                    Button("Select Devices", action: switcher.accept).buttonStyle(.borderedProminent)
                 }
             }
-            if let message = failure ?? audio.error {
+            if let message = switcher.failure ?? audio.error {
                 Text(message).foregroundStyle(.red).font(.callout)
             }
         } footer: {
@@ -40,22 +37,22 @@ import SwiftUI
         }
         .disabled(audio.busy)
         Section("Linked Devices") {
-            if pairs.isEmpty {
+            if audio.pairs.isEmpty {
                 Text("Choose an output and input above, then click Link Selection to save them together.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(pairs.enumerated()), id: \.element.id) { index, pair in
+            ForEach(Array(audio.pairs.enumerated()), id: \.element.id) { index, pair in
                 let connected = pair.available(in: audio.routes)
                 HStack {
                     Button {
-                        choose([.input: pair.input, .output: pair.output].compactMapValues { $0 })
+                        switcher.choose(pair)
                     } label: {
                         HStack {
                             if index < 9 { Text("⌘" + String(index + 1)).monospacedDigit().foregroundStyle(.secondary) }
                             Text(pair.title).multilineTextAlignment(.leading)
                             if !connected { Text("Disconnected").font(.callout).foregroundStyle(.secondary) }
                             Spacer()
-                            if selected(.output)?.uid == pair.output && selected(.input)?.uid == pair.input {
+                            if switcher.selected(.output)?.uid == pair.output && switcher.selected(.input)?.uid == pair.input {
                                 Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
                             }
                         }.contentShape(Rectangle())
@@ -78,14 +75,14 @@ import SwiftUI
                         Text(audio.summary(profile)).font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Apply") { apply(profile) }.disabled(!profile.available(in: audio.routes))
+                    Button("Apply") { switcher.apply(profile) }.disabled(!profile.available(in: audio.routes))
                     Button("Edit") { editing = profile }
                     Button("Remove", systemImage: "minus.circle") { removing = profile }
                         .labelStyle(.iconOnly).buttonStyle(.borderless)
                 }
             }
             Button("New Profile…", systemImage: "plus") {
-                editing = AudioLink(title: "", output: selected(.output)?.uid, input: selected(.input)?.uid)
+                editing = AudioLink(title: "", output: switcher.selected(.output)?.uid, input: switcher.selected(.input)?.uid)
             }
         }
         .disabled(audio.busy)
@@ -97,7 +94,7 @@ import SwiftUI
             Button("Remove", role: .destructive) {
                 do {
                     try audio.remove(pair, commit: release)
-                } catch { failure = error.localizedDescription }
+                } catch { switcher.failure = error.localizedDescription }
             }
         }
         MicrophoneSection(audio: audio, mic: audio.microphone)
@@ -107,35 +104,23 @@ import SwiftUI
             Toggle("Speak audio device changes", isOn: setting(\.speak))
         }
         .onAppear { audio.reload() }
-        .onChange(of: audio.routes) { _, routes in
-            if pending.contains(where: { direction, uid in
-                !routes.contains { $0.direction == direction && $0.uid == uid }
-            }) {
-                pending.removeAll()
-                failure = "A selected device disconnected. Choose again."
-            }
-        }
     }
 
     private func column(_ direction: AudioDirection) -> some View {
-        let items = audio.devices(direction).sorted { a, b in
-            let favorites = audio.preferences.favorites
-            let first = favorites.contains(a.candidate.id), second = favorites.contains(b.candidate.id)
-            return first == second ? a.name.localizedStandardCompare(b.name) == .orderedAscending : first
-        }
+        let items = audio.listed(direction)
         return VStack(alignment: .leading, spacing: 6) {
             Label(direction.label, systemImage: direction.symbol).font(.headline)
             if items.isEmpty { Text("No devices connected").foregroundStyle(.secondary) }
             ForEach(Array(items.enumerated()), id: \.element.uid) { index, device in
-                let key = direction == .output ? String(index + 1) : String(UnicodeScalar(65 + index) ?? "?")
+                let key = AudioSwitcher.key(direction, index)
                 let favorite = audio.preferences.favorites.contains(device.candidate.id)
-                let chosen = selected(direction)?.uid == device.uid
+                let chosen = switcher.selected(direction)?.uid == device.uid
                 HStack(spacing: 4) {
                     Button {
-                        choose([direction: device.uid])
+                        switcher.choose([direction: device.uid])
                     } label: {
                         HStack(spacing: 6) {
-                            if index < 9 { Text(key).font(.callout.monospaced()).foregroundStyle(.secondary) }
+                            if let key { Text(key).font(.callout.monospaced()).foregroundStyle(.secondary) }
                             Text(device.name).lineLimit(2).multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                             if device.current { Image(systemName: "checkmark").font(.caption.bold()) }
@@ -145,7 +130,7 @@ import SwiftUI
                     }
                     .buttonStyle(.plain).help(device.name + " · " + device.transport)
                     .accessibilityValue(device.current ? "Current" : chosen ? "Selected" : "")
-                    .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character(key.lowercased())), modifiers: []) : nil)
+                    .keyboardShortcut(key.map { KeyboardShortcut(KeyEquivalent(Character($0.lowercased())), modifiers: []) })
                     Button("Device Settings", systemImage: "slider.horizontal.3") { self.device = device }
                         .buttonStyle(.borderless).labelStyle(.iconOnly).help("Nickname and default volume")
                     Button {
@@ -163,15 +148,9 @@ import SwiftUI
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func selected(_ direction: AudioDirection) -> AudioRoute? {
-        audio.routes.first { device in
-            device.direction == direction && (pending[direction].map { device.uid == $0 } ?? device.current)
-        }
-    }
-
     private var selection: AudioLink? {
-        guard let output = selected(.output), let input = selected(.input),
-            !pairs.contains(where: { $0.output == output.uid && $0.input == input.uid })
+        guard let output = switcher.selected(.output), let input = switcher.selected(.input),
+            !audio.pairs.contains(where: { $0.output == output.uid && $0.input == input.uid })
         else { return nil }
         return AudioLink(output: output, input: input)
     }
@@ -181,38 +160,18 @@ import SwiftUI
         update { $0.links.append(pair) }
     }
 
-    private func choose(_ targets: [AudioDirection: String]) {
-        if audio.preferences.immediate { apply(targets) }
-        else { pending.merge(targets) { _, new in new } }
-    }
-
-    private func apply(_ targets: [AudioDirection: String]) {
-        apply(AudioLink(title: "", output: targets[.output], input: targets[.input]))
-    }
-
-    private func apply(_ profile: AudioLink) {
-        failure = nil
-        Task {
-            do {
-                try await audio.apply(profile)
-                pending.removeAll()
-                didSwitch()
-            } catch { failure = error.localizedDescription }
-        }
-    }
-
     private func setting(_ key: WritableKeyPath<AudioPreferences, Bool>) -> Binding<Bool> {
         Binding(get: { audio.preferences[keyPath: key] }, set: { value in
             update { $0[keyPath: key] = value }
-            if audio.preferences.immediate { pending.removeAll() }
+            if audio.preferences.immediate { switcher.cancel() }
         })
     }
 
     private func update(_ change: (inout AudioPreferences) -> Void) {
         do {
             try audio.update(change)
-            failure = nil
-        } catch { failure = error.localizedDescription }
+            switcher.failure = nil
+        } catch { switcher.failure = error.localizedDescription }
     }
 }
 

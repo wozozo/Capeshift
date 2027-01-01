@@ -6,6 +6,7 @@ protocol AudioRouting: Actor {
     func select(_ direction: AudioDirection, uid: String) async throws -> String
     func level(_ route: AudioRoute) throws -> Float
     func setLevel(_ value: Float, on route: AudioRoute) async throws
+    func toggleInput() async throws -> String
 }
 
 extension AudioRouting {

@@ -6,6 +6,36 @@ import XCTest
 @testable import Audio
 @testable import SystemCommands
 
+private actor Devices: AudioRouting {
+    var speaker = "old"
+    var steps: Float = 16
+    func useCoarseSteps() { steps = 4 }
+    var volume: Float = 0.75
+    var gain: Float = 0.5
+    private var missing = Set<String>()
+    private var fails = false
+    func disconnect(_ uids: Set<String>) { missing = uids }
+    func setFails(_ on: Bool) { fails = on }
+    func inventory() -> [AudioRoute] {
+        [AudioRoute(uid: "old", name: "Old", direction: .output, current: speaker == "old"),
+         AudioRoute(uid: "new", name: "New", direction: .output, current: speaker == "new", supportsVolume: true),
+         AudioRoute(uid: "mic", name: "Mic", direction: .input, current: true, supportsVolume: true)].filter { !missing.contains($0.uid) }
+    }
+    func select(_ direction: AudioDirection, uid: String) async throws -> String {
+        if fails { throw Failure.invalid }
+        if direction == .output { speaker = uid }
+        return uid
+    }
+    func toggleInput() -> String { "" }
+    func level(_ route: AudioRoute) -> Float { route.direction == .input ? gain : volume }
+    func setLevel(_ value: Float, on route: AudioRoute) throws {
+        if route.direction == .input {
+            gain = value
+            if value > 0.7 { throw Failure.invalid }
+        } else { volume = (value * steps).rounded() / steps }
+    }
+}
+
 final class AudioTests: XCTestCase {
     @MainActor func testAudioDevices() async throws {
         let output = AudioRoute(uid: "a/b", name: "Headset", direction: .output)
@@ -73,6 +103,82 @@ final class AudioTests: XCTestCase {
         XCTAssertEqual(steppedVolume(0.52, by: -1), 0.4375)
         XCTAssertEqual(steppedVolume(0.99, by: 1), 1)
         XCTAssertEqual(steppedVolume(0.01, by: -1), 0)
+    }
+
+    @MainActor func testAudioSwitcher() async throws {
+        func wait(_ condition: () -> Bool, line: UInt = #line) async throws {
+            for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition(), line: line)
+        }
+        XCTAssertEqual(AudioSwitcher.key(.output, 0), "1")
+        XCTAssertEqual(AudioSwitcher.key(.input, 8), "I")
+        XCTAssertNil(AudioSwitcher.key(.input, 9))
+
+        let hardware = Devices()
+        let audio = AudioDevices(
+            AudioPreferences(), labels: AudioLabels(), bound: [], mouse: [], hardware: hardware)
+        var switches = 0, late = [String]()
+        let switcher = AudioSwitcher(audio) { switches += 1 }
+        switcher.lateFailure = { late.append($0) }
+        func current() -> String? { switcher.selected(.output)?.uid }
+        audio.reload()
+        try await wait { audio.routes.count == 3 }
+
+        // お気に入り、名前の順。現在の機器でも先頭には来ない
+        XCTAssertEqual(audio.listed(.output).map(\.uid), ["new", "old"])
+        let old = try XCTUnwrap(audio.listed(.output).last), mic = try XCTUnwrap(audio.listed(.input).first)
+        try audio.update { $0.favorites = [old.id] }
+        XCTAssertEqual(audio.listed(.output).map(\.uid), ["old", "new"])
+        try audio.update { $0.favorites = [] }
+
+        for (key, command) in [("9", false), ("z", false), ("1", true)] {
+            XCTAssertFalse(switcher.handle(key, command: command), key)
+        }
+        // すぐ切り替える。終わるまで、ほかのキーは無視する
+        XCTAssertTrue(switcher.handle("1", command: false))
+        XCTAssertTrue(switcher.handle("2", command: false))
+        try await wait { switches == 1 && current() == "new" }
+        XCTAssertNil(switcher.failure)
+        XCTAssertEqual(audio.listed(.output).map(\.uid), ["new", "old"])
+
+        try audio.update { $0.links = [AudioLink(output: old, input: mic)] }
+        XCTAssertTrue(switcher.handle("1", command: true))
+        try await wait { switches == 2 && current() == "old" }
+
+        // 選んでから、まとめて切り替える
+        try audio.update { $0.immediate = false }
+        switcher.accept()
+        XCTAssertTrue(switcher.handle("1", command: false))
+        XCTAssertTrue(switcher.handle("a", command: false))
+        XCTAssertEqual(switcher.pending, [.output: "new", .input: "mic"])
+        let speaker = await hardware.speaker
+        XCTAssertEqual(speaker, "old")
+        switcher.accept()
+        try await wait { switches == 3 && audio.routes.contains { $0.uid == "new" && $0.current } }
+        XCTAssertEqual(switcher.pending, [:])
+
+        // 選んだ機器が外れたら、選び直してもらう
+        XCTAssertTrue(switcher.handle("2", command: false))
+        await hardware.disconnect(["old"])
+        audio.reload()
+        try await wait { switcher.pending.isEmpty }
+        XCTAssertEqual(switcher.failure, "A selected device disconnected. Choose again.")
+        XCTAssertFalse(switcher.handle("1", command: true))
+        await hardware.disconnect([])
+        audio.reload()
+        try await wait { audio.routes.count == 3 }
+
+        // 失敗は画面に出し、閉じた後なら通知する
+        try audio.update { $0.immediate = true }
+        await hardware.setFails(true)
+        switcher.failure = nil
+        XCTAssertTrue(switcher.handle("2", command: false))
+        try await wait { switcher.failure != nil }
+        XCTAssertEqual(late, [])
+        XCTAssertTrue(switcher.handle("2", command: false))
+        switcher.dismiss()
+        try await wait { late.count == 1 }
+        XCTAssertEqual(switches, 3)
     }
 
     /// 保存済みのショートカットが使う ID と、メニューに並ぶ順。
@@ -185,29 +291,6 @@ final class AudioTests: XCTestCase {
     }
 
     func testAudioProfiles() async throws {
-        actor Devices: AudioRouting {
-            var speaker = "old"
-            var steps: Float = 16
-            func useCoarseSteps() { steps = 4 }
-            var volume: Float = 0.75
-            var gain: Float = 0.5
-            func inventory() -> [AudioRoute] {
-                [AudioRoute(uid: "old", name: "Old", direction: .output, current: speaker == "old"),
-                 AudioRoute(uid: "new", name: "New", direction: .output, current: speaker == "new", supportsVolume: true),
-                 AudioRoute(uid: "mic", name: "Mic", direction: .input, current: true, supportsVolume: true)]
-            }
-            func select(_ direction: AudioDirection, uid: String) async throws -> String {
-                if direction == .output { speaker = uid }
-                return uid
-            }
-            func level(_ route: AudioRoute) -> Float { route.direction == .input ? gain : volume }
-            func setLevel(_ value: Float, on route: AudioRoute) throws {
-                if route.direction == .input {
-                    gain = value
-                    if value > 0.7 { throw Failure.invalid }
-                } else { volume = (value * steps).rounded() / steps }
-            }
-        }
         let hardware = Devices()
         var profile = AudioLink(title: " Desk ", output: "new", input: "mic")
         profile.outputLevel = 28
