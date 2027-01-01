@@ -31,7 +31,7 @@ import SwiftUI
     /// Opens the panel, or closes the open one.
     public func toggle(_ invocation: Invocation, title: String, actions: Actions, content: some View) {
         if host.isOpen(self) { return hide() }
-        guard let window = KeyPanel.make(on: invocation.display, height: 360) else { return }
+        guard let window = KeyPanel.make(on: invocation.display, height: 420) else { return }
         let settings = { [weak self] in
             self?.hide()
             actions.settings()
