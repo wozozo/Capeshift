@@ -127,11 +127,7 @@ private struct PaletteView: View {
                         ? "Search apps, commands, and the web" : "Search apps and commands"),
                     move: move, accept: accept, cancel: escape)
                     .padding(.leading, 2).frame(height: 24).offset(y: 1)
-                Button { settings(nil) } label: {
-                    Image(systemName: "gearshape").font(.system(size: 18))
-                        .frame(width: 30, height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Settings (⌘,)").accessibilityLabel("Settings")
+                PaletteSettingsButton { settings(nil) }
             }.modifier(PaletteHeader())
             if let warning {
                 Button(warning, action: resolve).buttonStyle(.link).font(.callout).padding(.top, 8)
@@ -358,6 +354,19 @@ struct PaletteMark: View {
     var body: some View {
         Image(nsImage: .capeshiftMark).resizable().frame(width: 22, height: 22)
             .foregroundStyle(.secondary).accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+/// The button at the end of a header that opens the settings.
+struct PaletteSettingsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "gearshape").font(.system(size: 18))
+                .frame(width: 30, height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Settings (⌘,)").accessibilityLabel("Settings")
     }
 }
 

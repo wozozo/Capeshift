@@ -69,11 +69,7 @@ private struct SnippetView: View {
                     move: { model.handle($0 < 0 ? .up : .down) }, accept: { model.handle(.accept) },
                     cancel: { model.handle(.cancel) })
                     .padding(.leading, 2).frame(height: 24).offset(y: 1)
-                Button(action: settings) {
-                    Image(systemName: "gearshape").font(.system(size: 18))
-                        .frame(width: 30, height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Settings (⌘,)").accessibilityLabel("Settings")
+                PaletteSettingsButton(action: settings)
             }.modifier(PaletteHeader())
             list.frame(maxWidth: .infinity, maxHeight: .infinity)
         }

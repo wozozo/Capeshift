@@ -251,6 +251,31 @@ final class PanelTests: XCTestCase {
         XCTAssertTrue(host.isOpen(first))
         host.close(first)
         XCTAssertEqual(closed, ["A", "B", "C", "D"])
+
+        for (code, modifiers, expected) in [
+            (kVK_ANSI_1, 0, .character("1", command: false)), (kVK_ANSI_A, 0, .character("a", command: false)),
+            (kVK_ANSI_1, cmdKey, .character("1", command: true)), (kVK_Return, 0, .accept),
+            (kVK_ANSI_KeypadEnter, 0, .accept), (kVK_Escape, 0, .cancel), (kVK_ANSI_A, optionKey, nil),
+            (kVK_ANSI_1, cmdKey | shiftKey, nil),
+        ] as [(Int, Int, SwitcherPanel.Key?)] {
+            let event = try XCTUnwrap(KeyPanel.event(key: UInt32(code), modifiers: UInt32(modifiers)))
+            XCTAssertEqual(SwitcherPanel.key(for: event), expected)
+        }
+        // かな入力でも同じキーで選べる。押し続けたキーでは、選びも閉じもしない
+        var log = [String]()
+        let actions = SwitcherPanel.Actions(
+            key: { key, _ in log.append(key); return key == "a" }, accept: { log.append("accept") }, settings: {},
+            closed: {})
+        for (code, repeats, handled) in [
+            (kVK_ANSI_A, false, true), (kVK_ANSI_Z, false, false), (kVK_ANSI_A, true, true), (kVK_Escape, true, true),
+            (kVK_Return, false, true), (kVK_Escape, false, true),
+        ] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: "ち", charactersIgnoringModifiers: "ち", isARepeat: repeats, keyCode: UInt16(code)))
+            XCTAssertEqual(SwitcherPanel.handle(event, actions) { log.append("close") }, handled)
+        }
+        XCTAssertEqual(log, ["a", "z", "accept", "close"])
     }
 
     func testNoticeQueue() {

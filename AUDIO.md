@@ -11,7 +11,8 @@ The existing `system.mute` binding controls speakers. Its label is “Toggle Out
 ## Choosing a device
 
 - **Switch Audio Output** and **Switch Audio Input** open the palette filtered to one direction. The menu bar’s Audio submenu offers the same commands, microphone toggle and saved profiles. No default shortcuts. Keep the app in its usual menu bar mode.
-- Show the current device first, then favorites, then other connected devices by name. Show a checkmark and “Current”, direction, transport and enough detail to distinguish duplicate names. Use a local nickname when necessary. Search within the list, move with ↑/↓ and press Return to apply. Escape closes without changes. Respect marked text during Japanese input. Restore focus to the original app.
+- **Switch Audio Devices** opens a small panel with outputs, inputs and linked pairs. Single keys choose: 1–9, A–I and ⌘1–9. Devices are listed by favorites, then name, so that a key keeps its device after a switch. Close the panel on success. On failure keep it open with the reason, or show a notice if it was already closed. Setup stays in Settings → Audio.
+- In the filtered palette, show the current device first, then favorites, then other connected devices by name. Show a checkmark and “Current”, direction, transport and enough detail to distinguish duplicate names. Use a local nickname when necessary. Search within the list, move with ↑/↓ and press Return to apply. Escape closes without changes. Respect marked text during Japanese input. Restore focus to the original app.
 - Refresh in place on connection changes. Keep selection by ID. If the selected device vanishes, clear selection and require a new choice before Return. An empty list explains that no eligible device is connected. Report the verified result through the existing HUD.
 - Normal search also accepts device and profile names, e.g. “AirPods · Output” and “AirPods · Input”. Group under Audio so an empty search stays clean. Keep ordinary ranking and keyword precedence. Show connected devices only here. Disconnected favorites remain visible in Settings with their bindings.
 - Change the macOS default for the requested direction only. Leave the separate sound effects output alone. Re-read both defaults after a change. If macOS also changed the other direction, report the resulting pair. Never silently switch back on reconnect.
@@ -38,6 +39,7 @@ Keep Core Audio access and the feature settings view in Audio, including the spe
 | Registered action | Input | Entry point |
 |---|---|---|
 | `audio.chooseOutput`, `audio.chooseInput` | none | Present the filtered palette through an injected callback |
+| `audio.settings` | none | Present the switcher panel through an injected callback. The ID is from when it opened the settings |
 | `audio.toggleInputMute` | none | Toggle and verify the current input's mute property |
 | `audio.setOutput`, `audio.setInput` | text | Resolve a saved or connected device by UID |
 | `audio.applyProfile` | text | Resolve the pair by its stable ID |

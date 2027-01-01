@@ -42,22 +42,8 @@ import SwiftUI
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(audio.pairs.enumerated()), id: \.element.id) { index, pair in
-                let connected = pair.available(in: audio.routes)
                 HStack {
-                    Button {
-                        switcher.choose(pair)
-                    } label: {
-                        HStack {
-                            if index < 9 { Text("⌘" + String(index + 1)).monospacedDigit().foregroundStyle(.secondary) }
-                            Text(pair.title).multilineTextAlignment(.leading)
-                            if !connected { Text("Disconnected").font(.callout).foregroundStyle(.secondary) }
-                            Spacer()
-                            if switcher.selected(.output)?.uid == pair.output && switcher.selected(.input)?.uid == pair.input {
-                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                            }
-                        }.contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).disabled(!connected)
+                    AudioPairButton(audio: audio, switcher: switcher, pair: pair, index: index)
                     .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character(String(index + 1)))) : nil)
                     if audio.preferences.links.contains(pair) {
                         Button("Remove", systemImage: "minus.circle") { removing = pair }
@@ -114,22 +100,8 @@ import SwiftUI
             ForEach(Array(items.enumerated()), id: \.element.uid) { index, device in
                 let key = AudioSwitcher.key(direction, index)
                 let favorite = audio.preferences.favorites.contains(device.candidate.id)
-                let chosen = switcher.selected(direction)?.uid == device.uid
                 HStack(spacing: 4) {
-                    Button {
-                        switcher.choose([direction: device.uid])
-                    } label: {
-                        HStack(spacing: 6) {
-                            if let key { Text(key).font(.callout.monospaced()).foregroundStyle(.secondary) }
-                            Text(device.name).lineLimit(2).multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                            if device.current { Image(systemName: "checkmark").font(.caption.bold()) }
-                        }
-                        .padding(6).background(chosen ? Color.accentColor.opacity(0.16) : .clear, in: .rect(cornerRadius: 6))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).help(device.name + " · " + device.transport)
-                    .accessibilityValue(device.current ? "Current" : chosen ? "Selected" : "")
+                    AudioDeviceButton(switcher: switcher, device: device, key: key)
                     .keyboardShortcut(key.map { KeyboardShortcut(KeyEquivalent(Character($0.lowercased())), modifiers: []) })
                     Button("Device Settings", systemImage: "slider.horizontal.3") { self.device = device }
                         .buttonStyle(.borderless).labelStyle(.iconOnly).help("Nickname and default volume")

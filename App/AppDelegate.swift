@@ -148,7 +148,8 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
         keyboard.busy = { [weak self] in self?.clipboard.pasting == true }
         mouse = MouseFeature(saved)
         audio = AudioFeature(
-            saved, keys: keys, notices: notices, menu: menu, bound: Set(bindings.keys), mouse: mouse.commandIDs)
+            saved, keys: keys, notices: notices, menu: menu, panels: panels, bound: Set(bindings.keys),
+            mouse: mouse.commandIDs)
         let links = saved.loadOptional("quicklinks", default: QuicklinkPreferences())
         quicklinks = QuicklinkLibrary(
             links.value, issue: links.issue, reserved: { [launcher] in launcher.preferences.reservedWords }
@@ -494,7 +495,8 @@ extension ProcessSnapshot: @retroactive ProcessItem {}
             return
         }
         let context = Invocation.current()
-        panels.close(unless: id == Commands.openPalette.id ? palette : clipboard.toggledPanel(id))
+        panels.close(
+            unless: id == Commands.openPalette.id ? palette : clipboard.toggledPanel(id) ?? audio.toggledPanel(id))
         let target = item.value.kind == .app ? Candidate(toggleApp.info, value: item.value) : item
         execute(target, context)
     }

@@ -74,6 +74,8 @@ Search for **Process Manager** with `kill`, `port` or `lsof`. **Ports** searches
 
 ### Audio
 
+**Switch Audio Devices** opens a small panel over the current app. Choose an output with 1–9, an input with A–I, or a linked pair with ⌘1–9. The panel closes after a successful switch, or with Escape. If **Change devices immediately** is off, choose the devices and press Return to switch. ⌘, opens Settings → Audio.
+
 Type `audio` or a device name in the palette. **Switch Audio Output** and **Switch Audio Input** also appear in the Audio menu. Use ↑ and ↓ to select a device, Return to switch or Escape to cancel. Assign a key in Apps & Commands → Audio or a button in Mouse. Device shortcuts stay on this Mac and work again when the same device reconnects.
 
 Open **Settings → Audio** to choose an output with 1–9, an input with A–I, or a linked pair with ⌘1–9. These keys work on this page. Capeshift groups related devices automatically. Turn off **Change devices immediately** to preview a combination, then use **Link Selection** to save it or **Select Devices** to switch. Settings closes after a successful switch. Stars put favorites first. Capeshift confirms explicit selections even when notifications for external changes are off. Audio preferences and all Audio shortcuts stay on this Mac.

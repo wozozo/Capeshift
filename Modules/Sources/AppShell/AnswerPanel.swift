@@ -67,11 +67,7 @@ struct AnswerView: View {
                 Text(title).font(.system(size: 15, weight: .medium)).padding(.leading, 2)
                     .allowsHitTesting(false)
                 Spacer()
-                Button { model.finish { $0.settings() } } label: {
-                    Image(systemName: "gearshape").font(.system(size: 18))
-                        .frame(width: 30, height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Settings (⌘,)").accessibilityLabel("Settings")
+                PaletteSettingsButton { model.finish { $0.settings() } }
             }.modifier(PaletteHeader())
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -104,11 +104,7 @@ private struct HistoryView: View {
                     Text("Delete Entries").font(.system(size: 18))
                     Spacer()
                 }
-                Button(action: settings) {
-                    Image(systemName: "gearshape").font(.system(size: 18))
-                        .frame(width: 30, height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Settings (⌘,)").accessibilityLabel("Settings")
+                PaletteSettingsButton(action: settings)
             }.modifier(PaletteHeader())
             if let notice {
                 Button("\(notice). Open Settings", action: settings)

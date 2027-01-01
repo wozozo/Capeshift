@@ -256,7 +256,8 @@ public struct AudioPreferences: Codable, Equatable {
     public var labelError: (String) -> Void = { _ in }
     public var changed: () -> Void = {}
     public var choose: @MainActor (AudioDirection, Invocation) -> Void = { _, _ in }
-    public var openSettings: @MainActor () -> Void = {}
+    /// Lets the user choose among all devices.
+    public var showSwitcher: @MainActor (Invocation) -> Void = { _ in }
     /// Tells the user about a device change.
     public var notice: (String) -> Void = { _ in }
     /// Shows the new volume.
@@ -493,9 +494,11 @@ public struct AudioPreferences: Codable, Equatable {
                 return .none
             })
         }
-        result.append(Action(Descriptor("audio.settings", "Show Audio Settings", "waveform", group: "Audio")) {
-            [self] _, _ in
-            await openSettings()
+        // It opened the settings before. Saved shortcuts use the ID.
+        let switcher = Descriptor("audio.settings", "Switch Audio Devices", "waveform",
+            aliases: ["audio settings", "show audio settings", "sound"], group: "Audio")
+        result.append(Action(switcher) { [self] _, context in
+            await showSwitcher(context)
             return .none
         })
         result.append(Action(AudioLink.descriptor("Switch Linked Devices")) { [self] value, _ in

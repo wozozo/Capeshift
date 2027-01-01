@@ -90,7 +90,7 @@ final class AudioTests: XCTestCase {
         audio.remember([])
         XCTAssertNil(saved)
         audio.choose = { _, _ in XCTAssertTrue(Thread.isMainThread) }
-        audio.openSettings = { XCTAssertTrue(Thread.isMainThread) }
+        audio.showSwitcher = { _ in XCTAssertTrue(Thread.isMainThread) }
         let runtime = Runtime(audio.actions, workflows: [], authorize: { false })
         for command in ["audio.chooseOutput", "audio.chooseInput", "audio.settings"] {
             _ = try await runtime.execute(command, context: Invocation(display: 0, frontPID: nil))
@@ -194,6 +194,9 @@ final class AudioTests: XCTestCase {
                 "audio.toggleInputMute",
             ])
         XCTAssertEqual(commands.filter { $0.group == "System" }.count, SystemCommand.allCases.count - 3)
+        let switcher = commands.first { $0.id == "audio.settings" }
+        XCTAssertEqual(switcher?.title, "Switch Audio Devices")
+        XCTAssertEqual(switcher?.aliases.contains("audio settings"), true)
         for info in audio.outputActions.map(\.info) {
             XCTAssertNotNil(NSImage(systemSymbolName: info.symbol, accessibilityDescription: nil), info.id)
         }

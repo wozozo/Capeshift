@@ -18,16 +18,18 @@ import Input
     private let keys: HotKeys
     private let notices: Notices
     private let menu: StatusMenu
+    private let switcherPanel: SwitcherPanel
 
     /// `bound` and `mouse` have the IDs of the items with a shortcut or on a mouse button.
     init(
-        _ saved: SavedSettings, keys: HotKeys, notices: Notices, menu: StatusMenu, bound: Set<String>,
-        mouse: Set<String>
+        _ saved: SavedSettings, keys: HotKeys, notices: Notices, menu: StatusMenu, panels: PanelHost,
+        bound: Set<String>, mouse: Set<String>
     ) {
         self.saved = saved
         self.keys = keys
         self.notices = notices
         self.menu = menu
+        switcherPanel = SwitcherPanel(panels)
         var labels = AudioLabels()
         do { labels = try saved.store.loadCache("audio-bindings", default: labels) } catch {
             saved.report(error.localizedDescription)
@@ -41,7 +43,7 @@ import Input
     func start() {
         keys.acceptsBoundCommand = { [devices] in devices.contains($0) }
         devices.save = { [saved] in try saved.store.save($0, as: "audio") }
-        devices.openSettings = { [weak self] in self?.configure() }
+        devices.showSwitcher = { [weak self] in self?.showSwitcher($0) }
         devices.notice = { [notices] in notices.showLater($0) }
         devices.outputNotice = { [notices] in notices.show($0) }
         devices.changed = { [weak self] in self?.changed() }
@@ -56,6 +58,21 @@ import Input
     /// Deletes the profile together with its key.
     func release(_ id: String, _ next: AudioPreferences) throws {
         try saved.save(next, as: "audio", releasing: id, from: keys)
+    }
+
+    /// The panel that the command opens or closes.
+    func toggledPanel(_ command: String) -> AnyObject? { command == "audio.settings" ? switcherPanel : nil }
+
+    private func showSwitcher(_ context: Invocation) {
+        devices.reload()
+        let switcher = AudioSwitcher(devices) { [switcherPanel] in switcherPanel.hide() }
+        switcher.lateFailure = { [notices] in notices.show($0, error: true) }
+        switcherPanel.toggle(
+            context, title: "Switch Audio Devices",
+            actions: .init(
+                key: { switcher.handle($0, command: $1) }, accept: { switcher.accept() },
+                settings: { [weak self] in self?.configure() }, closed: { switcher.dismiss() }),
+            content: AudioSwitcherView(devices, switcher))
     }
 
     private func choose(_ direction: AudioDirection, _ context: Invocation) {

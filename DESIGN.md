@@ -26,7 +26,7 @@ Capeshift is a single menu bar app, split into an Xcode app target (`App/`) and 
 | Owner | Owns | Boundary |
 |---|---|---|
 | CapeshiftApp | Startup order, dependency wiring, workflows, the order of steps for pasting and expanding snippets | Only connects features to each other. `AppDelegate` has the startup order and what features need from each other; each `…Feature` file wires one of them |
-| AppShell | The palette and the panels for history, snippets, processes, answers, confirmations, and keyboard cleaning; opening and closing them (`PanelHost`); the menu bar; the settings and chat windows; notices; restoring focus | Interprets keys only inside its panels. Doesn't decide search ranking, but sorts the process list |
+| AppShell | The palette and the panels for history, snippets, processes, answers, confirmations, switching devices, and keyboard cleaning; opening and closing them (`PanelHost`); the menu bar; the settings and chat windows; notices; restoring focus | Interprets keys only inside its panels. Doesn't decide search ranking, but sorts the process list |
 | Controls | Parts of the UI that features share: rows with an editor, lists of excluded apps, hints, panel shadows, links to System Settings | Knows no feature |
 | CommandRuntime | Registering definitions and handlers, type checking, running and canceling | Has no branches for individual command IDs. Leaves the Screen Recording check to an injected handler |
 | Input | MX Master 4 control, hotkeys, turned-off items, the F18 layer, key remapping, Clean Keyboard, keyword detection, reading the selected text, sending keys | Returns as soon as it has sent a run request. Doesn't call UI or capture code |
