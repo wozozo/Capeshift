@@ -34,9 +34,10 @@ struct APIKey {
     private static func key(in url: URL) throws -> String? {
         // The attributes of a link would be its own.
         let url = url.resolvingSymlinksInPath()
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-        guard let permissions, permissions & 0o077 == 0 else {
+        let attributes: [FileAttributeKey: Any]
+        do { attributes = try FileManager.default.attributesOfItem(atPath: url.path) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+        guard let permissions = attributes[.posixPermissions] as? Int, permissions & 0o077 == 0 else {
             throw Failure.message("Other users can read the API key. Run chmod 600 \(name(url)) in the terminal.")
         }
         return key(in: try String(contentsOf: url, encoding: .utf8))
@@ -49,6 +50,7 @@ struct APIKey {
             let name = line[..<equals].split(whereSeparator: \.isWhitespace)
             guard name == ["OPENCODE_API_KEY"] || name == ["export", "OPENCODE_API_KEY"] else { return nil }
             let value = line[line.index(after: equals)...].split(whereSeparator: \.isWhitespace).first ?? ""
+            if value.hasPrefix("#") { return "" }
             return value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
         }.last.flatMap { $0.isEmpty ? nil : $0 }
     }

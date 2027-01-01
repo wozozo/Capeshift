@@ -183,8 +183,10 @@ import XCTest
 
     /// ファイルのキーを先に使い、キーチェーンには触れない。ほかの人が読めるファイルは使わない
     func testAPIKeyFile() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "env")
         var saved: String? = "keychain", reads = 0
         let key = APIKey.file(
             file, orElse: APIKey(read: { reads += 1; return saved }, write: { saved = $0 }))
@@ -214,13 +216,24 @@ import XCTest
         XCTAssertEqual(reads, 0)
 
         // キーの行がなければ、これまでどおりキーチェーンを使う
-        for text in ["", "OPENCODE_API_KEY=", "#OPENCODE_API_KEY=sk-1", "MY_OPENCODE_API_KEY=sk-1"] {
+        for text in ["", "OPENCODE_API_KEY=", "OPENCODE_API_KEY= # note", "#OPENCODE_API_KEY=sk-1", "MY_OPENCODE_API_KEY=sk-1"] {
             try write(text)
             XCTAssertEqual(try key.read(), "keychain", text)
             XCTAssertFalse(key.inFile())
         }
         try key.write("new")
         XCTAssertEqual(saved, "new")
+
+        // 確かめられないファイルを、ないものとして扱わない。パイプでも、書き手を待って止まらない
+        reads = 0
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+        XCTAssertThrowsError(try key.read())
+        XCTAssertTrue(key.inFile())
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(mkfifo(file.path, 0o600), 0)
+        XCTAssertThrowsError(try key.read())
+        XCTAssertEqual(reads, 0)
     }
 
     func testWebSearch() async throws {
