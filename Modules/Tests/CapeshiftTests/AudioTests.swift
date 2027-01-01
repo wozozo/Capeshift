@@ -16,9 +16,11 @@ private actor Devices: AudioRouting {
     private var fails = false
     func disconnect(_ uids: Set<String>) { missing = uids }
     func setFails(_ on: Bool) { fails = on }
+    private var twins = false
+    func useTwins() { twins = true }
     func inventory() -> [AudioRoute] {
-        [AudioRoute(uid: "old", name: "Old", direction: .output, current: speaker == "old"),
-         AudioRoute(uid: "new", name: "New", direction: .output, current: speaker == "new", supportsVolume: true),
+        [AudioRoute(uid: "old", name: twins ? "Twin" : "Old", direction: .output, current: speaker == "old"),
+         AudioRoute(uid: "new", name: twins ? "Twin" : "New", direction: .output, transport: "USB", current: speaker == "new", supportsVolume: true),
          AudioRoute(uid: "mic", name: "Mic", direction: .input, current: true, supportsVolume: true)].filter { !missing.contains($0.uid) }
     }
     func select(_ direction: AudioDirection, uid: String) async throws -> String {
@@ -179,6 +181,20 @@ final class AudioTests: XCTestCase {
         switcher.dismiss()
         try await wait { late.count == 1 }
         XCTAssertEqual(switches, 3)
+
+        // 同じ名前の機器でも、切り替えで番号が入れ替わらない。閉じた後の成功は、開き直した画面に伝えない
+        await hardware.setFails(false)
+        await hardware.useTwins()
+        audio.reload()
+        try await wait { audio.listed(.output).map(\.name) == ["Twin", "Twin"] }
+        let order = audio.listed(.output).map(\.uid)
+        for uid in ["old", "new"] {
+            let closed = AudioSwitcher(audio) { XCTFail("Closed") }
+            closed.choose([.output: uid])
+            closed.dismiss()
+            try await wait { current() == uid && !audio.busy }
+            XCTAssertEqual(audio.listed(.output).map(\.uid), order, uid)
+        }
     }
 
     /// 保存済みのショートカットが使う ID と、メニューに並ぶ順。

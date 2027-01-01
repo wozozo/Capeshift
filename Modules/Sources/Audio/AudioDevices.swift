@@ -440,7 +440,9 @@ public struct AudioPreferences: Codable, Equatable {
     func listed(_ direction: AudioDirection) -> [AudioRoute] {
         routes.filter { $0.direction == direction }.sorted { a, b in
             let first = preferences.favorites.contains(a.id), second = preferences.favorites.contains(b.id)
-            return first == second ? a.name.localizedStandardCompare(b.name) == .orderedAscending : first
+            guard first == second else { return first }
+            let order = a.name.localizedStandardCompare(b.name)
+            return order == .orderedSame ? a.id < b.id : order == .orderedAscending
         }
     }
 
