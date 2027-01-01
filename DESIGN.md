@@ -233,7 +233,7 @@ Use this prompt in Claude Code or Codex, replacing `<Name>`, `<motif>` and `<col
 
 - Features that record or monitor are off by default. If a permission is denied, only the feature that needs it is disabled.
 - Key sequences, search text, images, recognized text, and the contents of the clipboard and snippets are never logged.
-- The selection or page text is sent to OpenCode Go only when a translation, summary, or AI command is run. How long the provider keeps it, and whether it may train on it, depends on the chosen model. The API key is stored in the keychain and is never included in settings, logs, or sync.
+- The selection or page text is sent to OpenCode Go only when a translation, summary, or AI command is run. How long the provider keeps it, and whether it may train on it, depends on the chosen model. The API key is read from `~/.config/capeshift/env` if that file has one, which only the user may be able to read, and otherwise from the keychain, where Settings saves it. It is never included in settings, logs, or sync.
 - A chat sends its messages and additional instructions to the chosen model each time the user asks. If web search is on, the search terms that the model writes go to OpenCode without asking. Chats stay on this Mac, unencrypted, until they are deleted. They are copied to the sync folder only if the user turns that on.
 - When adding anything that sends data externally, show the destination and what will be sent before it runs.
 

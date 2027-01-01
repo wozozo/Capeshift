@@ -44,7 +44,7 @@ scripts/replace-app.sh
 
 If `xcodebuild` fails because it points to the Command Line Tools, run `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` first.
 
-Builds are ad hoc signed by default, so macOS may ask for permissions again after a rebuild. To avoid this, name a code signing certificate from your keychain in `App/Local.xcconfig`. A self-signed certificate works. Don't commit this file.
+Builds are ad hoc signed by default, so macOS may ask for permissions again after a rebuild. To avoid this, name a code signing certificate from your keychain in `App/Local.xcconfig`. A self-signed certificate works, except that macOS still asks for the keychain after each build. To avoid that too, use an Apple Development certificate or [keep the API key in a file](#api-key-in-a-file). Don't commit this file.
 
 ```
 CODE_SIGN_IDENTITY = Your Certificate Name
@@ -71,6 +71,16 @@ Press ⌘, to open Settings. Assign keys in Apps & Commands, or in Windows for w
 When a dev server reports `EADDRINUSE`, type `:3000` with the port you need and press Return. Check the working directory, PID and other listening ports. Cancel is selected first. Press ↓ then Return to stop that process, or Esc to leave it running. Capeshift checks the port again. Retry your command in the terminal.
 
 Search for **Process Manager** with `kill`, `port` or `lsof`. **Ports** searches TCP listeners by port, process or project directory. **Processes** searches by name, path or PID. Tab switches between CPU and resident memory. **Details** shows listeners, established connections and open files. **Force…** can lose unsaved work. Capeshift only stops a verified process owned by your user and never automatically stops a replacement.
+
+### API key in a file
+
+Save the OpenCode Go API key in **Settings → AI** to keep it in the macOS keychain. If you build Capeshift yourself and macOS asks for the keychain each time, put the key in `~/.config/capeshift/env` instead:
+
+```
+OPENCODE_API_KEY=your-key
+```
+
+Run `chmod 600 ~/.config/capeshift/env` so that only you can read it. Capeshift reads the file whenever it needs the key and doesn't touch the keychain while the file has one. The file isn't encrypted, so other apps you run can read it. Variables set in a shell don't reach apps opened from Finder or the Dock.
 
 ### Audio
 
@@ -114,7 +124,7 @@ Searching and opening apps need no permissions. Capeshift asks for the others wh
 - No account is needed, and your history stays on your Mac.
 - Web searches open in your browser only when you run them. Nothing is sent while you type.
 - Exchange rates are fetched from the European Central Bank only when you type a currency conversion. Amounts and input are never sent.
-- Translation, summaries, and your AI commands send the text you selected, or the text of the open page, to the model you choose through OpenCode Go, only when you run it. How long the provider keeps it, and whether it may train on it, [depends on the model](https://opencode.ai/docs/go/#privacy). The default is Muse Ember 1.1, which keeps it for 30 days and doesn’t train on it. Settings shows this for each model and gets the list of models from OpenCode Go when you open the AI page, AI Chat, or a list of models. Your API key is stored in the macOS keychain and never synced.
+- Translation, summaries, and your AI commands send the text you selected, or the text of the open page, to the model you choose through OpenCode Go, only when you run it. How long the provider keeps it, and whether it may train on it, [depends on the model](https://opencode.ai/docs/go/#privacy). The default is Muse Ember 1.1, which keeps it for 30 days and doesn’t train on it. Settings shows this for each model and gets the list of models from OpenCode Go when you open the AI page, AI Chat, or a list of models. Your API key is stored in the macOS keychain, or in [a file](#api-key-in-a-file) if you create one, and never synced.
 - AI Chat sends the whole chat, with its additional instructions, to the model you choose each time you send a message. Chats are saved on your Mac until you delete them. A chat that continues an answer includes the original text. If you choose to sync chats, they are also saved as plain text in your sync folder, and deleting one deletes it on your other Macs.
 - Web search in chats is off until you turn it on. The model then writes search terms, which may include parts of the chat or its attachment, and Capeshift sends them to OpenCode without asking. OpenCode says that it [keeps neither the terms nor the results](https://opencode.ai/docs/console/websearch). The chat keeps the terms and the titles and addresses of the pages found. They open only when you click them.
 - Clipboard history, snippets, chats, the prompts of your AI commands, and synced settings are **not encrypted**. A password that isn't marked as sensitive may be saved in the history.

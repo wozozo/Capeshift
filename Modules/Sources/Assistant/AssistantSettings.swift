@@ -12,6 +12,7 @@ public struct AssistantSettings: View {
     @ObservedObject private var commands: AICommandLibrary
     @State private var key = ""
     @State private var saved = false
+    @State private var keyInFile = false
     @State private var check: Check?
     @State private var error: String?
     @State private var modelError: String?
@@ -39,7 +40,9 @@ public struct AssistantSettings: View {
                 error = nil
             }
             LabeledContent("API Key") {
-                if saved {
+                if keyInFile {
+                    Text("From ~/.config/capeshift/env").foregroundStyle(.secondary)
+                } else if saved {
                     Text("Saved in Keychain").foregroundStyle(.secondary)
                     Button("Remove") { perform { try assistant.removeKey() } }
                 } else {
@@ -152,6 +155,7 @@ public struct AssistantSettings: View {
     /// Makes the change, then shows whether a key is saved.
     private func perform(_ change: () throws -> Void) {
         check = nil
+        keyInFile = assistant.keyInFile
         do {
             try change()
             saved = try assistant.hasKey()

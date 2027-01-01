@@ -80,7 +80,7 @@ public struct AssistantAnswer: Equatable, Sendable {
         configuration.timeoutIntervalForResource = 300
         let session = URLSession(configuration: configuration)
         self.init(
-            preferences, issue: issue, key: .keychain,
+            preferences, issue: issue, key: .saved,
             send: { try await Self.stream($0, in: session) }, save: save)
     }
 
@@ -149,6 +149,9 @@ public struct AssistantAnswer: Equatable, Sendable {
     }
 
     func hasKey() throws -> Bool { try key.read() != nil }
+
+    /// Whether the key comes from the user's file, so it can't be changed here.
+    var keyInFile: Bool { key.inFile() }
 
     func setKey(_ value: String) throws {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)

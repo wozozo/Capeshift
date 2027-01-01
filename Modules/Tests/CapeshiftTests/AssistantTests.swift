@@ -181,6 +181,48 @@ import XCTest
         }
     }
 
+    /// ファイルのキーを先に使い、キーチェーンには触れない。ほかの人が読めるファイルは使わない
+    func testAPIKeyFile() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var saved: String? = "keychain", reads = 0
+        let key = APIKey.file(
+            file, orElse: APIKey(read: { reads += 1; return saved }, write: { saved = $0 }))
+        func write(_ text: String, permissions: Int = 0o600) throws {
+            try Data(text.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path)
+        }
+        XCTAssertEqual(try key.read(), "keychain")
+        XCTAssertFalse(key.inFile())
+
+        reads = 0
+        for text in [
+            "OPENCODE_API_KEY=sk-1", "# note\r\nOTHER=x\r\n export OPENCODE_API_KEY = \"sk-1\" \r\n",
+            "OPENCODE_API_KEY='sk-1'\n", "OPENCODE_API_KEY=old\nOPENCODE_API_KEY=sk-1 # note",
+        ] {
+            try write(text)
+            XCTAssertEqual(try key.read(), "sk-1", text)
+            XCTAssertTrue(key.inFile())
+        }
+        XCTAssertThrowsError(try key.write("new"))
+        XCTAssertThrowsError(try key.write(nil))
+        XCTAssertEqual(saved, "keychain")
+
+        try write("OPENCODE_API_KEY=sk-1", permissions: 0o644)
+        XCTAssertThrowsError(try key.read()) { XCTAssertTrue($0.localizedDescription.contains("chmod 600")) }
+        XCTAssertTrue(key.inFile())
+        XCTAssertEqual(reads, 0)
+
+        // キーの行がなければ、これまでどおりキーチェーンを使う
+        for text in ["", "OPENCODE_API_KEY=", "#OPENCODE_API_KEY=sk-1", "MY_OPENCODE_API_KEY=sk-1"] {
+            try write(text)
+            XCTAssertEqual(try key.read(), "keychain", text)
+            XCTAssertFalse(key.inFile())
+        }
+        try key.write("new")
+        XCTAssertEqual(saved, "new")
+    }
+
     func testWebSearch() async throws {
         // 古い設定には enabled しかない
         let old = try JSONDecoder().decode(AssistantPreferences.self, from: Data(#"{"enabled":true}"#.utf8))
