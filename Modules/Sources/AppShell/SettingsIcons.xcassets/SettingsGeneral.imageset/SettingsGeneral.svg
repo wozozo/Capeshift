@@ -1,5 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3 7h4m5 0h9M3 17h9m5 0h4"/>
-  <circle cx="9.5" cy="7" r="2.5"/>
-  <circle cx="14.5" cy="17" r="2.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(0 12 12)"/>
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(45 12 12)"/>
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(90 12 12)"/>
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(135 12 12)"/>
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(180 12 12)"/>
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(225 12 12)"/>
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(270 12 12)"/>
+  <rect x="10.4" y="3.6" width="3.2" height="5" rx="1" fill="#FFFFFF" transform="rotate(315 12 12)"/>
+  <circle cx="12" cy="12" r="6.1" fill="#FFFFFF"/>
+  <circle cx="12" cy="12" r="2.7" fill="#FF9F1C"/>
 </svg>

@@ -420,7 +420,7 @@ struct PaletteRow: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: icon.path))
                     .resizable().frame(width: 24, height: 24).frame(width: 22)
             } else {
-                CommandIcon(symbol: symbol, size: 20).frame(width: 22)
+                CommandIcon(symbol: symbol, size: 22)
             }
             Text(title).font(.system(size: 13.5)).lineLimit(1)
             Spacer()
