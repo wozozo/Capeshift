@@ -8,6 +8,10 @@ A macOS menu bar app that opens a command palette with **⌥ Space**. Launch app
 
 Capeshift is in development (0.1.0). There is no download yet, so you need to build it from source.
 
+<p align="center">
+  <img src="site/settings-general.png" alt="Capeshift Settings">
+</p>
+
 ## Features
 
 - **Search and launch**: find apps and commands, search the web, calculate, convert units and currencies, open saved links (Quicklinks), run shortcuts from the Shortcuts app, and open a screen of System Settings, such as Keyboard
